@@ -87,12 +87,14 @@ func TestParseExtra(t *testing.T) {
 		`customfield_4=["a","b"]`,
 		`customfield_5="quoted"`,
 		`customfield_6=a=b`,
+		`customfield_7=12345678901234567890`,
+		`customfield_8=1 2`,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(got)
-	want := `{"customfield_1":"plain text","customfield_2":{"value":"X"},"customfield_3":42,"customfield_4":["a","b"],"customfield_5":"quoted","customfield_6":"a=b"}`
+	want := `{"customfield_1":"plain text","customfield_2":{"value":"X"},"customfield_3":42,"customfield_4":["a","b"],"customfield_5":"quoted","customfield_6":"a=b","customfield_7":12345678901234567890,"customfield_8":"1 2"}`
 	if string(b) != want {
 		t.Fatalf("got %s\nwant %s", b, want)
 	}

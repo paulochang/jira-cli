@@ -38,13 +38,19 @@ Commands:
   board list
   sprint list --board ID [--state active|future|closed]
 
-All commands accept --json (pruned), --raw (full response), --insecure and --ca-file.
+All commands accept --json (pruned), --raw (JSON without pruning), --insecure and --ca-file.
 Environment: JIRA_URL JIRA_TOKEN JIRA_USER JIRA_PASSWORD JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG
 `
 
 type usageError string
 
 func (e usageError) Error() string { return string(e) }
+
+// flagError is a flag parse error. flag has already printed the command's
+// flag usage, so main exits 2 without the global usage text.
+type flagError struct{ error }
+
+func (e flagError) Unwrap() error { return e.error }
 
 // common holds flags shared by every command.
 type common struct {
@@ -58,7 +64,7 @@ func newFlags(name string) (*flag.FlagSet, *common) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	c := &common{}
 	fs.BoolVar(&c.json, "json", false, "print compact JSON (noise pruned)")
-	fs.BoolVar(&c.raw, "raw", false, "print the full unmodified JSON response")
+	fs.BoolVar(&c.raw, "raw", false, "print JSON without pruning")
 	fs.BoolVar(&c.insecure, "insecure", false, "skip TLS verification")
 	fs.StringVar(&c.caFile, "ca-file", "", "extra CA bundle (PEM)")
 	return fs, c
@@ -69,7 +75,10 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
-			return nil, err
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
+			return nil, flagError{err}
 		}
 		if fs.NArg() == 0 {
 			return pos, nil
@@ -103,7 +112,7 @@ func main() {
 	case errors.As(err, new(usageError)):
 		fmt.Fprintf(os.Stderr, "error: %v\n\n%s", err, usage)
 		os.Exit(2)
-	case strings.HasPrefix(err.Error(), "flag provided but not defined"), strings.HasPrefix(err.Error(), "invalid value"), strings.HasPrefix(err.Error(), "flag needs an argument"):
+	case errors.As(err, new(flagError)):
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(2)
 	default:
@@ -478,7 +487,8 @@ func issueList(args []string) error {
 		for i, is := range res.Issues {
 			rows[i] = []string{is.Key}
 			for _, name := range fields {
-				rows[i] = append(rows[i], orDash(date(flat(is.Fields[name]))))
+				cell := strings.Join(strings.Fields(flat(is.Fields[name])), " ")
+				rows[i] = append(rows[i], orDash(date(cell)))
 			}
 		}
 		table(append([]string{"KEY"}, fields...), rows)
@@ -576,8 +586,10 @@ func parseExtra(pairs []string) (map[string]any, error) {
 		if !ok || strings.TrimSpace(k) == "" {
 			return nil, fmt.Errorf("--field %q must be ID=VALUE", kv)
 		}
+		dec := json.NewDecoder(strings.NewReader(v))
+		dec.UseNumber() // keep large integers exact
 		var j any
-		if err := json.Unmarshal([]byte(v), &j); err == nil {
+		if dec.Decode(&j) == nil && dec.Decode(new(any)) == io.EOF {
 			out[strings.TrimSpace(k)] = j
 			continue
 		}
@@ -691,15 +703,18 @@ func issueFields(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *required {
+		fields = slices.DeleteFunc(fields, func(f map[string]any) bool {
+			req, _ := f["required"].(bool)
+			return !req
+		})
+	}
 	if c.json {
 		return c.printJSON(fields)
 	}
 	var rows [][]string
 	for _, f := range fields {
 		req, _ := f["required"].(bool)
-		if *required && !req {
-			continue
-		}
 		mark := "-"
 		if req {
 			mark = "yes"
@@ -835,7 +850,7 @@ func issueAttach(args []string) error {
 	return done(c, map[string]any{"key": pos[0], "attached": pos[1]}, "attached "+pos[1]+" to "+pos[0])
 }
 
-// done reports success for commands whose API response has no body.
+// done reports success for commands that don't print Jira's response.
 func done(c *common, v any, msg string) error {
 	if c.json {
 		b, err := json.Marshal(v)
@@ -851,12 +866,15 @@ func done(c *common, v any, msg string) error {
 
 // ---- project / board / sprint ----
 
-// list runs a "<noun> list" command that returns a slice of objects.
-func list(name string, args []string, extra func(*flag.FlagSet), fetch func(*client.Client) ([]map[string]any, error),
-	header []string, cols func(map[string]any) []string) error {
+// list runs a "<noun> list" command that returns a slice of objects. extra
+// registers flags and may return a check run after parsing; header is called
+// after parsing so it can depend on flags.
+func list(name string, args []string, extra func(*flag.FlagSet) func() error, fetch func(*client.Client) ([]map[string]any, error),
+	header func() []string, cols func(map[string]any) []string) error {
 	fs, c := newFlags(name)
+	var check func() error
 	if extra != nil {
-		extra(fs)
+		check = extra(fs)
 	}
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -864,6 +882,11 @@ func list(name string, args []string, extra func(*flag.FlagSet), fetch func(*cli
 	}
 	if len(pos) > 0 {
 		return usageError(name + ": unexpected argument " + pos[0])
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	cl, err := c.client()
 	if err != nil {
@@ -880,7 +903,7 @@ func list(name string, args []string, extra func(*flag.FlagSet), fetch func(*cli
 	for i, it := range items {
 		rows[i] = cols(it)
 	}
-	table(header, rows)
+	table(header(), rows)
 	return nil
 }
 
@@ -897,18 +920,17 @@ func cmdProject(args []string) error {
 		return err
 	}
 	var lead bool
-	header := []string{"KEY", "NAME"}
-	if slices.ContainsFunc(rest, func(a string) bool {
-		a = strings.TrimLeft(a, "-")
-		return a == "lead" || strings.HasPrefix(a, "lead=")
-	}) {
-		header = append(header, "LEAD")
-	}
-	return list("project list", rest, func(fs *flag.FlagSet) {
+	return list("project list", rest, func(fs *flag.FlagSet) func() error {
 		fs.BoolVar(&lead, "lead", false, "include the project lead column")
+		return nil
 	}, func(cl *client.Client) ([]map[string]any, error) {
 		return cl.Projects(lead)
-	}, header, func(m map[string]any) []string {
+	}, func() []string {
+		if lead {
+			return []string{"KEY", "NAME", "LEAD"}
+		}
+		return []string{"KEY", "NAME"}
+	}, func(m map[string]any) []string {
 		row := []string{str(m, "key"), str(m, "name")}
 		if lead {
 			row = append(row, orDash(str(m, "lead", "name")))
@@ -923,7 +945,7 @@ func cmdBoard(args []string) error {
 		return err
 	}
 	return list("board list", rest, nil, (*client.Client).Boards,
-		[]string{"ID", "TYPE", "NAME"},
+		func() []string { return []string{"ID", "TYPE", "NAME"} },
 		func(m map[string]any) []string { return []string{str(m, "id"), str(m, "type"), str(m, "name")} })
 }
 
@@ -934,15 +956,18 @@ func cmdSprint(args []string) error {
 	}
 	var board int
 	var state string
-	return list("sprint list", rest, func(fs *flag.FlagSet) {
+	return list("sprint list", rest, func(fs *flag.FlagSet) func() error {
 		fs.IntVar(&board, "board", 0, "board ID")
 		fs.StringVar(&state, "state", "", "active, future or closed")
-	}, func(cl *client.Client) ([]map[string]any, error) {
-		if board == 0 {
-			return nil, usageError("sprint list: --board is required")
+		return func() error {
+			if board == 0 {
+				return usageError("sprint list: --board is required")
+			}
+			return nil
 		}
+	}, func(cl *client.Client) ([]map[string]any, error) {
 		return cl.Sprints(board, state)
-	}, []string{"ID", "STATE", "NAME", "START", "END"},
+	}, func() []string { return []string{"ID", "STATE", "NAME", "START", "END"} },
 		func(m map[string]any) []string {
 			return []string{str(m, "id"), str(m, "state"), str(m, "name"),
 				orDash(date(str(m, "startDate"))), orDash(date(str(m, "endDate")))}

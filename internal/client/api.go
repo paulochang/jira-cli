@@ -162,14 +162,19 @@ func (c *Client) Projects(withLead bool) ([]map[string]any, error) {
 }
 
 // paged collects all values of a startAt/maxResults/isLast paginated endpoint.
-func (c *Client) paged(path string) ([]map[string]any, error) {
+// q holds extra query parameters; pageSize is sent as maxResults.
+func (c *Client) paged(path string, q url.Values, pageSize int) ([]map[string]any, error) {
+	if q == nil {
+		q = url.Values{}
+	}
+	q.Set("maxResults", strconv.Itoa(pageSize))
 	var all []map[string]any
 	for start := 0; ; {
 		var r struct {
 			Values []map[string]any `json:"values"`
 			IsLast bool             `json:"isLast"`
 		}
-		q := url.Values{"startAt": {strconv.Itoa(start)}, "maxResults": {"100"}}
+		q.Set("startAt", strconv.Itoa(start))
 		if err := c.Do("GET", path, q, nil, &r); err != nil {
 			return nil, err
 		}
@@ -183,53 +188,24 @@ func (c *Client) paged(path string) ([]map[string]any, error) {
 
 // CreateMetaTypes lists the issue types creatable in a project (Jira 9 createmeta).
 func (c *Client) CreateMetaTypes(project string) ([]map[string]any, error) {
-	return c.paged("/rest/api/2/issue/createmeta/" + url.PathEscape(project) + "/issuetypes")
+	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 100)
 }
 
 // CreateMetaFields lists the fields (with required flags) for one issue type ID.
 func (c *Client) CreateMetaFields(project, typeID string) ([]map[string]any, error) {
-	return c.paged("/rest/api/2/issue/createmeta/" + url.PathEscape(project) + "/issuetypes/" + url.PathEscape(typeID))
+	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes/"+url.PathEscape(typeID), nil, 100)
 }
 
 func (c *Client) Boards() ([]map[string]any, error) {
-	var all []map[string]any
-	for start := 0; ; {
-		var r struct {
-			Values []map[string]any `json:"values"`
-			IsLast bool             `json:"isLast"`
-		}
-		q := url.Values{"startAt": {strconv.Itoa(start)}, "maxResults": {"50"}}
-		if err := c.Do("GET", "/rest/agile/1.0/board", q, nil, &r); err != nil {
-			return nil, err
-		}
-		all = append(all, r.Values...)
-		start += len(r.Values)
-		if r.IsLast || len(r.Values) == 0 {
-			return all, nil
-		}
-	}
+	return c.paged("/rest/agile/1.0/board", nil, 50)
 }
 
 func (c *Client) Sprints(boardID int, state string) ([]map[string]any, error) {
-	var all []map[string]any
-	for start := 0; ; {
-		var r struct {
-			Values []map[string]any `json:"values"`
-			IsLast bool             `json:"isLast"`
-		}
-		q := url.Values{"startAt": {strconv.Itoa(start)}, "maxResults": {"50"}}
-		if state != "" {
-			q.Set("state", state)
-		}
-		if err := c.Do("GET", fmt.Sprintf("/rest/agile/1.0/board/%d/sprint", boardID), q, nil, &r); err != nil {
-			return nil, err
-		}
-		all = append(all, r.Values...)
-		start += len(r.Values)
-		if r.IsLast || len(r.Values) == 0 {
-			return all, nil
-		}
+	q := url.Values{}
+	if state != "" {
+		q.Set("state", state)
 	}
+	return c.paged(fmt.Sprintf("/rest/agile/1.0/board/%d/sprint", boardID), q, 50)
 }
 
 func (c *Client) Attach(key, filename string, data []byte) error {
