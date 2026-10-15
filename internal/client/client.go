@@ -85,6 +85,9 @@ func New(cfg *config.Config) (*Client, error) {
 		HTTP: &http.Client{
 			Timeout:   60 * time.Second,
 			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tlsCfg},
+			// Following a 301/302/303 would replay a POST/PUT as a bodyless GET
+			// and report success, so surface redirects as errors instead.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}, nil
 }
@@ -147,7 +150,11 @@ func (c *Client) send(req *http.Request, out any) error {
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		return parseError(resp.StatusCode, data)
+		e := parseError(resp.StatusCode, data)
+		if loc := resp.Header.Get("Location"); resp.StatusCode < 400 && loc != "" {
+			e.Messages = append(e.Messages, "redirected to "+loc+" (check the Jira URL)")
+		}
+		return e
 	}
 	if out != nil && len(data) > 0 {
 		return json.Unmarshal(data, out)
@@ -155,7 +162,7 @@ func (c *Client) send(req *http.Request, out any) error {
 	return nil
 }
 
-func parseError(status int, data []byte) error {
+func parseError(status int, data []byte) *Error {
 	e := &Error{Status: status, Raw: string(data)}
 	var p struct {
 		ErrorMessages []string          `json:"errorMessages"`

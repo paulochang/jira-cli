@@ -424,3 +424,18 @@ func TestGetIssueFieldsQuery(t *testing.T) {
 		t.Fatalf("requests = %+v", *reqs)
 	}
 }
+
+func TestRedirectIsError(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Header().Set("Location", "https://jira.example/rest/api/2/issue/K-1/comment")
+		w.WriteHeader(302)
+	})
+	err := c.AddComment("K-1", "hi")
+	var je *client.Error
+	if !errors.As(err, &je) || je.Status != 302 || !strings.Contains(je.Error(), "redirected to https://jira.example/") {
+		t.Fatalf("redirect: %v", err)
+	}
+	if len(*reqs) != 1 {
+		t.Errorf("followed redirect: %d requests", len(*reqs))
+	}
+}
