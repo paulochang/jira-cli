@@ -1,0 +1,116 @@
+package main
+
+// Tests for argument parsing, usage/flag error output and exit codes. They
+// live in their own file; like the other CLI tests they only talk to httptest
+// servers.
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"io"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseTerminator(t *testing.T) {
+	cases := []struct {
+		args []string
+		pos  []string
+		json bool
+	}{
+		{[]string{"--", "ACM-1", "-notes.txt"}, []string{"ACM-1", "-notes.txt"}, false},
+		{[]string{"ACM-1", "--json", "--", "-x"}, []string{"ACM-1", "-x"}, true},
+		{[]string{"--", "ACM-1", "--json"}, []string{"ACM-1", "--json"}, false},
+		// "--" as a flag value is not a terminator
+		{[]string{"--ca-file", "--", "ACM-1", "--json"}, []string{"ACM-1"}, true},
+		{[]string{"--raw", "A"}, []string{"A"}, true},
+	}
+	for _, tc := range cases {
+		fs, c := newFlags("t")
+		pos, err := parse(fs, tc.args)
+		if err != nil || !reflect.DeepEqual(pos, tc.pos) || c.json != tc.json {
+			t.Errorf("%v: pos=%q json=%v err=%v, want %q json=%v", tc.args, pos, c.json, err, tc.pos, tc.json)
+		}
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	cases := []struct {
+		err   error
+		code  int
+		wants string
+	}{
+		{nil, 0, ""},
+		{flag.ErrHelp, 0, ""},
+		{usageError("bad"), 2, "error: bad\nrun 'jira help' for usage\n"},
+		{flagError{errors.New("boom"), "issue list"}, 2, "error: boom\nrun 'jira issue list -h' for flags\n"},
+		{errors.New("x"), 1, "error: x\n"},
+	}
+	for _, tc := range cases {
+		var b bytes.Buffer
+		if code := exitCode(tc.err, &b); code != tc.code || b.String() != tc.wants {
+			t.Errorf("%v: code=%d out=%q", tc.err, code, b.String())
+		}
+	}
+	var b bytes.Buffer
+	if exitCode(run(nil), &b) != 2 || b.String() != usage {
+		t.Errorf("bare jira: %q", b.String())
+	}
+}
+
+// runErrors runs args and returns the exit code and stderr as main would.
+func runErrors(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	var b bytes.Buffer
+	old := stderr
+	stderr = &b
+	defer func() { stderr = old }()
+	_, _, err := runCLI(t, nil, args...)
+	return exitCode(err, stderr), b.String()
+}
+
+func TestErrorOutputIsShort(t *testing.T) {
+	code, out := runErrors(t, "issue", "view")
+	if code != 2 || len(out) > 150 || strings.Count(out, "error:") != 1 || !strings.HasSuffix(out, "run 'jira help' for usage\n") {
+		t.Errorf("issue view: code=%d out=%q", code, out)
+	}
+	code, out = runErrors(t, "issue", "list", "--limt", "5")
+	if code != 2 || strings.Count(out, "limt") != 1 || strings.Contains(out, "-jql") || !strings.Contains(out, "run 'jira issue list -h' for flags") {
+		t.Errorf("issue list --limt: code=%d out=%q", code, out)
+	}
+}
+
+func TestHelpFlagListsFlags(t *testing.T) {
+	var b bytes.Buffer
+	old := stderr
+	stderr = &b
+	defer func() { stderr = old }()
+	_, _, err := runCLI(t, nil, "issue", "list", "-h")
+	if code := exitCode(err, io.Discard); code != 0 {
+		t.Errorf("exit = %d", code)
+	}
+	if !strings.Contains(b.String(), "-jql") || !strings.Contains(b.String(), "-limit") {
+		t.Errorf("-h output = %q", b.String())
+	}
+}
+
+func TestMeServerinfoRejectArgs(t *testing.T) {
+	for _, cmd := range []string{"me", "serverinfo"} {
+		_, calls, err := runCLI(t, nil, cmd, "extra")
+		if !errors.As(err, new(usageError)) || len(calls) != 0 {
+			t.Errorf("%s extra: err=%v calls=%d", cmd, err, len(calls))
+		}
+	}
+}
+
+func TestIssueAssignUserAndUnassignConflict(t *testing.T) {
+	_, calls, err := runCLI(t, nil, "issue", "assign", "ACM-1", "--user", "jdoe", "--unassign")
+	if !errors.As(err, new(usageError)) {
+		t.Fatalf("err = %v, want usageError", err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("sent %d requests, want none", len(calls))
+	}
+}

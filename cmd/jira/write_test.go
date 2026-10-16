@@ -300,8 +300,11 @@ func TestIssueAttach(t *testing.T) {
 	if !strings.HasPrefix(out, "attached ") || !strings.HasSuffix(out, "to ACM-1") {
 		t.Fatalf("stdout = %q", out)
 	}
+	if len(calls) != 1 {
+		t.Fatalf("calls = %+v", calls)
+	}
 	c := calls[0]
-	if len(calls) != 1 || c.Method != "POST" || c.Path != "/rest/api/2/issue/ACM-1/attachments" {
+	if c.Method != "POST" || c.Path != "/rest/api/2/issue/ACM-1/attachments" {
 		t.Fatalf("calls = %+v", calls)
 	}
 	if c.Header.Get("X-Atlassian-Token") != "no-check" {
@@ -400,7 +403,8 @@ func TestLoginDoesNotPersistEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved := readSavedConfig(t)
-	want := map[string]any{"url": "https://file.example.com", "token": "file-token", "username": "bob", "password": "pw"}
+	// --user/--password replace the file token (a token would shadow them).
+	want := map[string]any{"url": "https://file.example.com", "username": "bob", "password": "pw"}
 	if !reflect.DeepEqual(saved, want) {
 		t.Fatalf("saved = %v\nwant  %v", saved, want)
 	}
@@ -418,5 +422,135 @@ func TestLoginFlagsOverrideFileValues(t *testing.T) {
 	saved := readSavedConfig(t)
 	if saved["url"] != "https://new.example.com" || saved["token"] != "new" {
 		t.Fatalf("saved = %v", saved)
+	}
+}
+
+// withStdin replaces os.Stdin with a pipe holding s for the test's duration.
+func withStdin(t *testing.T, s string) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString(s)
+	w.Close()
+	old := os.Stdin
+	os.Stdin = r
+	t.Cleanup(func() { os.Stdin = old; r.Close() })
+}
+
+func TestLoginUserPasswordReplacesFileToken(t *testing.T) {
+	seedConfig = `{"url":"https://file.example.com","token":"file-token"}`
+	t.Cleanup(func() { seedConfig = "" })
+	if _, _, err := runCLI(t, nil, "login", "--user", "bob", "--password", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	saved := readSavedConfig(t)
+	want := map[string]any{"url": "https://file.example.com", "username": "bob", "password": "pw"}
+	if !reflect.DeepEqual(saved, want) {
+		t.Fatalf("saved = %v\nwant  %v", saved, want)
+	}
+	if data, _ := os.ReadFile(os.Getenv("JIRA_CONFIG")); strings.Contains(string(data), "test-token") {
+		t.Fatal("environment token leaked into config file")
+	}
+}
+
+func TestLoginTokenReplacesFileBasicAuth(t *testing.T) {
+	seedConfig = `{"url":"https://file.example.com","username":"bob","password":"pw"}`
+	t.Cleanup(func() { seedConfig = "" })
+	if _, _, err := runCLI(t, nil, "login", "--token", "pat"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"url": "https://file.example.com", "token": "pat"}
+	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
+		t.Fatalf("saved = %v\nwant  %v", saved, want)
+	}
+}
+
+func TestLoginRejectsTokenWithUserFlags(t *testing.T) {
+	_, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--token", "t", "--user", "bob")
+	var ue usageError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want usageError", err)
+	}
+}
+
+// Credentials saved for server A must not survive a login to server B.
+func TestLoginNewHostDropsStoredCredentials(t *testing.T) {
+	seedConfig = `{"url":"https://a.example.com","token":"a-pat","username":"u","password":"p"}`
+	t.Cleanup(func() { seedConfig = "" })
+	withStdin(t, "  b-pat \r\n")
+	if _, _, err := runCLI(t, nil, "login", "--url", "https://b.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"url": "https://b.example.com", "token": "b-pat"}
+	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
+		t.Fatalf("saved = %v\nwant  %v", saved, want)
+	}
+}
+
+func TestLoginSameHostKeepsStoredCredentials(t *testing.T) {
+	seedConfig = `{"url":"https://a.example.com","token":"a-pat"}`
+	t.Cleanup(func() { seedConfig = "" })
+	if _, _, err := runCLI(t, nil, "login", "--url", "https://A.example.com:443/"); err != nil {
+		t.Fatal(err)
+	}
+	saved := readSavedConfig(t)
+	if saved["token"] != "a-pat" || saved["url"] != "https://A.example.com:443" {
+		t.Fatalf("saved = %v", saved)
+	}
+}
+
+func TestLoginUserWithoutPasswordIsUsageError(t *testing.T) {
+	withStdin(t, "")
+	_, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--user", "bob")
+	var ue usageError
+	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "--password") {
+		t.Fatalf("err = %v, want usageError naming --password", err)
+	}
+	if _, statErr := os.Stat(os.Getenv("JIRA_CONFIG")); statErr == nil {
+		t.Fatal("config was written despite the error")
+	}
+}
+
+func TestLoginRejectsPositionalArguments(t *testing.T) {
+	_, _, err := runCLI(t, nil, "login", "https://j.example.com", "--token", "t")
+	var ue usageError
+	if !errors.As(err, &ue) {
+		t.Fatalf("err = %v, want usageError", err)
+	}
+	if _, statErr := os.Stat(os.Getenv("JIRA_CONFIG")); statErr == nil {
+		t.Fatal("config was written despite the error")
+	}
+}
+
+func TestLoginSavesAbsoluteCAFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.WriteFile("corp-ca.pem", []byte("pem"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--token", "t", "--ca-file", "./corp-ca.pem"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := readSavedConfig(t)["ca_file"].(string)
+	if !filepath.IsAbs(got) || filepath.Base(got) != "corp-ca.pem" {
+		t.Fatalf("ca_file = %q, want absolute path to corp-ca.pem", got)
+	}
+	// A missing file is a clear error and nothing is saved.
+	_, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--token", "t", "--ca-file", "./nope.pem")
+	if err == nil || !strings.Contains(err.Error(), "--ca-file") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoginPromptsTrimmedToken(t *testing.T) {
+	withStdin(t, " https://j.example.com/ \r\n pat-from-prompt\r\n")
+	if _, _, err := runCLI(t, nil, "login"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"url": "https://j.example.com", "token": "pat-from-prompt"}
+	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
+		t.Fatalf("saved = %v\nwant  %v", saved, want)
 	}
 }

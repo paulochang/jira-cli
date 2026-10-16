@@ -2,6 +2,7 @@ package client
 
 import (
 	"fmt"
+	"io"
 	"net/url"
 	"strconv"
 	"strings"
@@ -11,14 +12,13 @@ type Issue struct {
 	Key    string         `json:"key"`
 	ID     string         `json:"id"`
 	Fields map[string]any `json:"fields"`
-	Raw    map[string]any `json:"-"`
 }
 
+// SearchResult is the combined result of all fetched pages, so Jira's per-page
+// startAt/maxResults are deliberately not carried over.
 type SearchResult struct {
-	StartAt    int     `json:"startAt"`
-	MaxResults int     `json:"maxResults"`
-	Total      int     `json:"total"`
-	Issues     []Issue `json:"issues"`
+	Total  int     `json:"total"`
+	Issues []Issue `json:"issues"`
 }
 
 type Transition struct {
@@ -43,7 +43,7 @@ func (c *Client) ServerInfo() (map[string]any, error) {
 // are collected (limit <= 0 means all).
 func (c *Client) Search(jql string, fields []string, limit int) (*SearchResult, error) {
 	const page = 100
-	res := &SearchResult{}
+	res := &SearchResult{Issues: []Issue{}} // [] not null in --raw
 	startAt := 0
 	for {
 		max := page
@@ -62,10 +62,6 @@ func (c *Client) Search(jql string, fields []string, limit int) (*SearchResult, 
 			return res, nil
 		}
 	}
-}
-
-func (c *Client) GetIssue(key string) (map[string]any, error) {
-	return c.GetIssueFields(key, nil)
 }
 
 // GetIssueFields fetches an issue, restricted to the given fields when non-empty.
@@ -133,43 +129,71 @@ func (c *Client) Transition(key, nameOrID string) error {
 	if err != nil {
 		return err
 	}
-	var id string
+	var matches []Transition
 	for _, t := range ts {
-		if t.ID == nameOrID || strings.EqualFold(t.Name, nameOrID) {
-			id = t.ID
+		if t.ID == nameOrID { // an exact ID always wins over a name
+			matches = []Transition{t}
 			break
 		}
-	}
-	if id == "" {
-		names := make([]string, len(ts))
-		for i, t := range ts {
-			names[i] = t.Name
+		if strings.EqualFold(t.Name, nameOrID) {
+			matches = append(matches, t)
 		}
-		return fmt.Errorf("no transition %q for %s (available: %s)", nameOrID, key, strings.Join(names, ", "))
 	}
+	switch len(matches) {
+	case 0:
+		return fmt.Errorf("no transition %q for %s (available: %s)", nameOrID, key, describeTransitions(ts, false))
+	case 1:
+	default:
+		return fmt.Errorf("transition %q is ambiguous for %s: %s; pass the ID to --to", nameOrID, key, describeTransitions(matches, true))
+	}
+	id := matches[0].ID
 	body := map[string]any{"transition": map[string]string{"id": id}}
 	return c.Do("POST", "/rest/api/2/issue/"+url.PathEscape(key)+"/transitions", nil, body, nil)
 }
 
-// Projects lists visible projects; withLead adds the lead via expand=lead.
-func (c *Client) Projects(withLead bool) ([]map[string]any, error) {
+// describeTransitions renders "name (id)" entries; withTo appends the target status.
+func describeTransitions(ts []Transition, withTo bool) string {
+	parts := make([]string, len(ts))
+	for i, t := range ts {
+		parts[i] = fmt.Sprintf("%s (%s)", t.Name, t.ID)
+		if withTo && t.To.Name != "" {
+			parts[i] = fmt.Sprintf("%s (%s -> %s)", t.Name, t.ID, t.To.Name)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Projects lists visible projects (limit <= 0 means all); withLead adds the
+// lead via expand=lead. The endpoint is not paginated, so limit only truncates.
+func (c *Client) Projects(withLead bool, limit int) ([]map[string]any, error) {
 	var q url.Values
 	if withLead {
 		q = url.Values{"expand": {"lead"}}
 	}
 	var out []map[string]any
-	return out, c.Do("GET", "/rest/api/2/project", q, nil, &out)
+	if err := c.Do("GET", "/rest/api/2/project", q, nil, &out); err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
-// paged collects all values of a startAt/maxResults/isLast paginated endpoint.
-// q holds extra query parameters; pageSize is sent as maxResults.
-func (c *Client) paged(path string, q url.Values, pageSize int) ([]map[string]any, error) {
+// paged collects the values of a startAt/maxResults/isLast paginated endpoint
+// until limit values are collected (limit <= 0 means all). q holds extra query
+// parameters; pageSize is sent as maxResults, shrunk for the last page needed.
+func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[string]any, error) {
 	if q == nil {
 		q = url.Values{}
 	}
-	q.Set("maxResults", strconv.Itoa(pageSize))
 	var all []map[string]any
 	for start := 0; ; {
+		size := pageSize
+		if limit > 0 && limit-len(all) < size {
+			size = limit - len(all)
+		}
+		q.Set("maxResults", strconv.Itoa(size))
 		var r struct {
 			Values []map[string]any `json:"values"`
 			IsLast bool             `json:"isLast"`
@@ -180,7 +204,11 @@ func (c *Client) paged(path string, q url.Values, pageSize int) ([]map[string]an
 		}
 		all = append(all, r.Values...)
 		start += len(r.Values)
-		if r.IsLast || len(r.Values) == 0 {
+		// An empty page while isLast is false must not loop forever.
+		if r.IsLast || len(r.Values) == 0 || (limit > 0 && len(all) >= limit) {
+			if limit > 0 && len(all) > limit {
+				all = all[:limit]
+			}
 			return all, nil
 		}
 	}
@@ -188,26 +216,36 @@ func (c *Client) paged(path string, q url.Values, pageSize int) ([]map[string]an
 
 // CreateMetaTypes lists the issue types creatable in a project (Jira 9 createmeta).
 func (c *Client) CreateMetaTypes(project string) ([]map[string]any, error) {
-	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 100)
+	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 100, 0)
 }
 
 // CreateMetaFields lists the fields (with required flags) for one issue type ID.
 func (c *Client) CreateMetaFields(project, typeID string) ([]map[string]any, error) {
-	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes/"+url.PathEscape(typeID), nil, 100)
+	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes/"+url.PathEscape(typeID), nil, 100, 0)
 }
 
-func (c *Client) Boards() ([]map[string]any, error) {
-	return c.paged("/rest/agile/1.0/board", nil, 50)
+// Boards lists boards, optionally filtered server-side by name substring and
+// project key or ID (limit <= 0 means all).
+func (c *Client) Boards(name, project string, limit int) ([]map[string]any, error) {
+	q := url.Values{}
+	if name != "" {
+		q.Set("name", name)
+	}
+	if project != "" {
+		q.Set("projectKeyOrId", project)
+	}
+	return c.paged("/rest/agile/1.0/board", q, 50, limit)
 }
 
-func (c *Client) Sprints(boardID int, state string) ([]map[string]any, error) {
+func (c *Client) Sprints(boardID int, state string, limit int) ([]map[string]any, error) {
 	q := url.Values{}
 	if state != "" {
 		q.Set("state", state)
 	}
-	return c.paged(fmt.Sprintf("/rest/agile/1.0/board/%d/sprint", boardID), q, 50)
+	return c.paged(fmt.Sprintf("/rest/agile/1.0/board/%d/sprint", boardID), q, 50, limit)
 }
 
-func (c *Client) Attach(key, filename string, data []byte) error {
-	return c.Upload("/rest/api/2/issue/"+url.PathEscape(key)+"/attachments", filename, data, nil)
+// Attach uploads size bytes from r as an attachment named after filename.
+func (c *Client) Attach(key, filename string, r io.Reader, size int64) error {
+	return c.Upload("/rest/api/2/issue/"+url.PathEscape(key)+"/attachments", filename, r, size)
 }

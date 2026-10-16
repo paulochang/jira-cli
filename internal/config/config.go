@@ -4,6 +4,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,49 +51,105 @@ func LoadFile() (*Config, error) {
 	return c, nil
 }
 
+// envValue returns the trimmed value of an environment variable, so CRLF line
+// endings or stray spaces never reach a header or URL. All-whitespace counts
+// as empty.
+func envValue(name string) string { return strings.TrimSpace(os.Getenv(name)) }
+
 // Load reads the config file (if present) and overlays environment variables.
 func Load() (*Config, error) {
 	c, err := LoadFile()
 	if err != nil {
 		return nil, err
 	}
-	if v := os.Getenv("JIRA_URL"); v != "" {
+	if v := envValue("JIRA_URL"); v != "" {
 		c.URL = v
 	}
-	if v := os.Getenv("JIRA_TOKEN"); v != "" {
+	if v := envValue("JIRA_TOKEN"); v != "" {
 		c.Token = v
 	}
-	if v := os.Getenv("JIRA_USER"); v != "" {
+	if v := envValue("JIRA_USER"); v != "" {
 		c.Username = v
 	}
-	if v := os.Getenv("JIRA_PASSWORD"); v != "" {
+	if v := envValue("JIRA_PASSWORD"); v != "" {
 		c.Password = v
 	}
-	if v := os.Getenv("JIRA_CA_FILE"); v != "" {
+	if v := envValue("JIRA_CA_FILE"); v != "" {
 		c.CAFile = v
 	}
-	if v := os.Getenv("JIRA_INSECURE"); v == "1" || strings.EqualFold(v, "true") {
+	if v := envValue("JIRA_INSECURE"); v == "1" || strings.EqualFold(v, "true") {
 		c.Insecure = true
 	}
 	c.URL = strings.TrimRight(c.URL, "/")
 	return c, nil
 }
 
-// Save writes the config with 0600 permissions.
+// SameServer reports whether two base URLs name the same scheme and host,
+// ignoring case, a trailing slash, the path and a default port.
+func SameServer(a, b string) bool {
+	return origin(a) == origin(b)
+}
+
+func origin(raw string) string {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(raw, "/"))
+	}
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" || (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(host, ":") { // IPv6 literal
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + "://" + host
+}
+
+// Save writes the config with 0600 permissions. The data goes to a 0600 temp
+// file in the same directory that is renamed over the target, so secrets are
+// never visible with looser permissions and a failed write keeps the old file.
 func Save(c *Config) (string, error) {
 	p, err := Path()
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(p, data, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, ".config-*.tmp") // created 0600
+	if err != nil {
 		return "", err
 	}
-	return p, os.Chmod(p, 0o600)
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(data); err != nil {
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		return "", err
+	}
+	ok = true
+	return p, nil
 }

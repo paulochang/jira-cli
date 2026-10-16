@@ -9,10 +9,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/paulochang/jira-cli/internal/client"
 	"github.com/paulochang/jira-cli/internal/config"
@@ -23,7 +28,7 @@ const usage = `jira - Jira Server CLI
 Usage: jira <command> [flags]
 
 Commands:
-  login                         save connection settings
+  login [--url U] [--token T | --user N --password P]   save connection settings
   me                            show the current user
   serverinfo                    show server information
   issue list --jql Q [--limit N] [--fields a,b,c]
@@ -34,9 +39,9 @@ Commands:
   issue transition KEY [--to NAME_OR_ID]   (lists transitions without --to)
   issue assign KEY --user NAME | --unassign
   issue attach KEY FILE
-  project list [--lead]
-  board list
-  sprint list --board ID [--state active|future|closed]
+  project list [--lead] [--limit N]
+  board list [--name S] [--project KEY] [--limit N]
+  sprint list --board ID [--state active|future|closed] [--limit N]
 
 All commands accept --json (pruned), --raw (JSON without pruning), --insecure and --ca-file.
 Environment: JIRA_URL JIRA_TOKEN JIRA_USER JIRA_PASSWORD JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG
@@ -46,9 +51,12 @@ type usageError string
 
 func (e usageError) Error() string { return string(e) }
 
-// flagError is a flag parse error. flag has already printed the command's
-// flag usage, so main exits 2 without the global usage text.
-type flagError struct{ error }
+// flagError is a flag parse error. The FlagSet's own output is discarded, so
+// exitCode prints the message once plus a hint naming the command (cmd).
+type flagError struct {
+	error
+	cmd string
+}
 
 func (e flagError) Unwrap() error { return e.error }
 
@@ -62,6 +70,7 @@ type common struct {
 
 func newFlags(name string) (*flag.FlagSet, *common) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // errors are printed once by exitCode; -h re-enables output in parse
 	c := &common{}
 	fs.BoolVar(&c.json, "json", false, "print compact JSON (noise pruned)")
 	fs.BoolVar(&c.raw, "raw", false, "print JSON without pruning")
@@ -71,27 +80,59 @@ func newFlags(name string) (*flag.FlagSet, *common) {
 }
 
 // parse allows flags and positionals to be interleaved (e.g. KEY --body B).
+// After a "--" terminator every remaining argument is a positional. --raw
+// implies --json from here on, so output code only needs to check c.json.
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
+				fs.SetOutput(stderr)
+				fs.Usage()
 				return nil, err
 			}
-			return nil, flagError{err}
+			return nil, flagError{err, fs.Name()}
 		}
 		if fs.NArg() == 0 {
-			return pos, nil
+			break
 		}
-		pos = append(pos, fs.Arg(0))
-		args = fs.Args()[1:]
+		rest := fs.Args()
+		if terminated(fs, args[:len(args)-len(rest)]) {
+			pos = append(pos, rest...)
+			break
+		}
+		pos = append(pos, rest[0])
+		args = rest[1:]
 	}
+	if f := fs.Lookup("raw"); f != nil && f.Value.String() == "true" {
+		if j := fs.Lookup("json"); j != nil {
+			j.Value.Set("true")
+		}
+	}
+	return pos, nil
+}
+
+// terminated reports whether consumed (the arguments fs.Parse used up) ended
+// at a "--" terminator, as opposed to "--" being a flag's value ("--body --").
+func terminated(fs *flag.FlagSet, consumed []string) bool {
+	for i := 0; i < len(consumed); i++ {
+		a := consumed[i]
+		if a == "--" {
+			return true
+		}
+		if len(a) < 2 || a[0] != '-' || strings.Contains(a, "=") {
+			continue
+		}
+		if f := fs.Lookup(strings.TrimLeft(a, "-")); f != nil {
+			if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+				i++ // the next argument is this flag's value
+			}
+		}
+	}
+	return false
 }
 
 func (c *common) client() (*client.Client, error) {
-	if c.raw {
-		c.json = true
-	}
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -105,25 +146,40 @@ func (c *common) client() (*client.Client, error) {
 	return client.New(cfg)
 }
 
+// stderr is where errors and -h output go; tests replace it.
+var stderr io.Writer = os.Stderr
+
 func main() {
-	err := run(os.Args[1:])
+	os.Exit(exitCode(run(os.Args[1:]), stderr))
+}
+
+// exitCode reports err on w and returns the process exit code: 0 for success
+// and help, 2 for usage and flag errors, 1 for everything else.
+func exitCode(err error, w io.Writer) int {
+	var fe flagError
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	case errors.Is(err, errNoCommand):
+		fmt.Fprint(w, usage) // bare `jira` is a request for help
+		return 2
 	case errors.As(err, new(usageError)):
-		fmt.Fprintf(os.Stderr, "error: %v\n\n%s", err, usage)
-		os.Exit(2)
-	case errors.As(err, new(flagError)):
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(2)
+		fmt.Fprintf(w, "error: %v\nrun 'jira help' for usage\n", err)
+		return 2
+	case errors.As(err, &fe):
+		fmt.Fprintf(w, "error: %v\nrun 'jira %s -h' for flags\n", err, fe.cmd)
+		return 2
 	default:
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
+		fmt.Fprintf(w, "error: %v\n", err)
+		return 1
 	}
 }
 
+var errNoCommand = usageError("missing command")
+
 func run(args []string) error {
 	if len(args) == 0 {
-		return usageError("missing command")
+		return errNoCommand
 	}
 	cmd, rest := args[0], args[1:]
 	switch cmd {
@@ -160,16 +216,67 @@ var noisyKeys = map[string]bool{
 	"self": true, "avatarUrls": true, "expand": true, "iconUrl": true, "statusCategory": true,
 }
 
-// prune removes noisy keys, nulls and empty strings/collections.
-func prune(v any) any {
+// userKeys are the parent keys under which Jira puts user objects.
+var userKeys = map[string]bool{
+	"assignee": true, "reporter": true, "creator": true, "author": true, "updateAuthor": true, "lead": true,
+}
+
+// shapeNoise lists extra keys to drop from an object, decided by the key it
+// sits under (a global list would also delete issue keys, field IDs and
+// transition IDs). A top-level user object (`me`) has no parent key, so it
+// keeps its emailAddress and the rest.
+func shapeNoise(parent string, m map[string]any) []string {
+	switch {
+	case userKeys[parent]:
+		if _, ok := m["displayName"]; ok {
+			return []string{"active", "key", "emailAddress", "timeZone"}
+		}
+	case parent == "status":
+		return []string{"id", "description"}
+	case parent == "issuetype":
+		if sub, _ := m["subtask"].(bool); sub { // subtask:true carries meaning
+			return []string{"description", "avatarId"}
+		}
+		return []string{"description", "avatarId", "subtask"}
+	case parent == "priority":
+		return []string{"id"}
+	}
+	return nil
+}
+
+// isIssue reports whether m looks like an issue (as opposed to a field or
+// transition): it has a key and a fields object.
+func isIssue(m map[string]any) bool {
+	_, hasKey := m["key"].(string)
+	_, hasFields := m["fields"].(map[string]any)
+	return hasKey && hasFields
+}
+
+// prune removes noisy keys, nulls and empty strings/collections, trims
+// timestamps to the minute and tidies wiki text (see pruneIn).
+func prune(v any) any { return pruneIn("", v) }
+
+// pruneIn is prune with the key the value sits under, which selects the
+// per-shape noise rules. Array elements inherit their array's key.
+func pruneIn(parent string, v any) any {
 	switch t := v.(type) {
 	case map[string]any:
+		for _, k := range shapeNoise(parent, t) {
+			delete(t, k)
+		}
+		if isIssue(t) {
+			delete(t, "id") // redundant next to key
+		}
 		for k, x := range t {
 			if noisyKeys[k] {
 				delete(t, k)
 				continue
 			}
-			if x = prune(x); x == nil {
+			if x = pruneIn(k, x); x == nil {
+				if parent == "" && k == "issues" {
+					t[k] = []any{} // issue list --json with no matches
+					continue
+				}
 				delete(t, k)
 			} else {
 				t[k] = x
@@ -180,21 +287,45 @@ func prune(v any) any {
 		}
 	case []any:
 		for i, x := range t {
-			t[i] = prune(x)
+			t[i] = pruneIn(parent, x)
 		}
 		if len(t) == 0 {
 			return nil
 		}
 	case string:
+		switch parent {
+		case "description", "body":
+			t = compactWiki(t)
+		default:
+			t = strings.ReplaceAll(t, "\r\n", "\n")
+		}
 		if t == "" {
 			return nil
 		}
+		if m := tsRe.FindStringSubmatch(t); m != nil && m[2] != "" && validDate(m[1]) {
+			return m[1] + "T" + m[2] + m[3]
+		}
+		return t
 	}
 	return v
 }
 
-// printJSON writes compact JSON, pruned unless --raw was given.
+// encodeJSON is compact JSON without HTML escaping (a < b stays literal).
+func encodeJSON(v any) (string, error) {
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
+
+// printJSON writes compact JSON, pruned unless --raw was given. An empty
+// top-level list prints as [] (never {} or null) so consumers can iterate.
 func (c *common) printJSON(v any) error {
+	rv := reflect.ValueOf(v)
+	isList := rv.Kind() == reflect.Slice
 	if !c.raw {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -206,13 +337,18 @@ func (c *common) printJSON(v any) error {
 		}
 		if v = prune(generic); v == nil {
 			v = map[string]any{}
+			if isList {
+				v = []any{}
+			}
 		}
+	} else if isList && rv.IsNil() {
+		v = []any{}
 	}
-	b, err := json.Marshal(v)
+	s, err := encodeJSON(v)
 	if err != nil {
 		return err
 	}
-	fmt.Println(string(b))
+	fmt.Println(s)
 	return nil
 }
 
@@ -224,24 +360,65 @@ func table(header []string, rows [][]string) {
 	}
 }
 
-// date trims an ISO timestamp to its date part.
+// tsRe matches a Jira timestamp (2026-10-14T03:00:12.345+0200, millis and
+// offset optional) or a plain date; the whole string must match.
+var tsRe = regexp.MustCompile(`^(\d{4}-\d\d-\d\d)(?:T(\d\d:\d\d):\d\d(?:\.\d+)?([+-]\d\d:?\d\d|Z)?)?$`)
+
+func validDate(s string) bool {
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
+}
+
+// date trims a Jira timestamp to its date part. Anything that is not
+// entirely a timestamp or date (e.g. "Page-load Time ...") is left alone.
 func date(s string) string {
-	if len(s) > 10 && s[4] == '-' && s[10] == 'T' {
-		return s[:10]
+	if m := tsRe.FindStringSubmatch(s); m != nil && validDate(m[1]) {
+		return m[1]
 	}
 	return s
 }
 
 var (
-	panelRe = regexp.MustCompile(`\{panel:(?:title=)?([^|}]*)[^}]*\}`)
-	blankRe = regexp.MustCompile(`\n[ \t]*\n(?:[ \t]*\n)+`)
-	spaceRe = regexp.MustCompile(`[ \t]+\n`)
+	panelRe   = regexp.MustCompile(`\{panel(?::([^}]*))?\}`)
+	codeRe    = regexp.MustCompile(`\{(code|noformat)(?::([^}]*))?\}`)
+	colorRe   = regexp.MustCompile(`\{color(?::[^}]*)?\}`)
+	imageRe   = regexp.MustCompile(`!([^!\n|]+\.[A-Za-z0-9]+)\|[^!\n]*!`)
+	blankRe   = regexp.MustCompile(`\n[ \t\x{a0}]*\n(?:[ \t\x{a0}]*\n)+`)
+	spaceRe   = regexp.MustCompile(`[ \t\x{a0}]+\n`)
+	langParam = regexp.MustCompile(`^[A-Za-z0-9+#_.-]+$`)
 )
 
-// compactWiki strips panel styling parameters and collapses blank lines.
+// compactWiki strips styling parameters from panels, code, noformat, color
+// and image markup, and collapses blank lines.
 func compactWiki(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = panelRe.ReplaceAllString(s, "{panel:$1}")
+	s = panelRe.ReplaceAllStringFunc(s, func(tag string) string {
+		params := panelRe.FindStringSubmatch(tag)[1]
+		for _, p := range strings.Split(params, "|") {
+			if strings.HasPrefix(p, "title=") {
+				return "{panel:" + strings.TrimPrefix(p, "title=") + "}"
+			}
+		}
+		if params != "" && !strings.ContainsAny(params, "=|") {
+			return tag // {panel:Plain}: not styling
+		}
+		return "{panel}"
+	})
+	s = codeRe.ReplaceAllStringFunc(s, func(tag string) string {
+		m := codeRe.FindStringSubmatch(tag)
+		var keep []string // language and title carry content; the rest is styling
+		for i, p := range strings.Split(m[2], "|") {
+			if strings.HasPrefix(p, "title=") || i == 0 && m[1] == "code" && langParam.MatchString(p) {
+				keep = append(keep, p)
+			}
+		}
+		if len(keep) == 0 {
+			return "{" + m[1] + "}"
+		}
+		return "{" + m[1] + ":" + strings.Join(keep, "|") + "}"
+	})
+	s = colorRe.ReplaceAllString(s, "")
+	s = imageRe.ReplaceAllString(s, "!$1!")
 	s = spaceRe.ReplaceAllString(s, "\n")
 	return strings.TrimSpace(blankRe.ReplaceAllString(s, "\n\n"))
 }
@@ -284,8 +461,11 @@ func splitFields(s string) []string {
 	return out
 }
 
-// flat renders any JSON value as compact text: objects collapse to their
-// display name (displayName, name, value, key or summary), lists are comma-joined.
+// flat renders any JSON value as compact text. Users show as their username,
+// compound fields (comments, issue links, attachments, subtasks, worklogs)
+// get one compact line per entry, other objects collapse to their display
+// name (displayName, name, value, key or summary) and lists are comma-joined.
+// Unknown compound objects fall back to pruned JSON.
 func flat(v any) string {
 	switch t := v.(type) {
 	case nil:
@@ -301,8 +481,22 @@ func flat(v any) string {
 				parts = append(parts, s)
 			}
 		}
+		if len(t) > 0 && compound(t[0]) {
+			return strings.Join(parts, "\n")
+		}
 		return strings.Join(parts, ",")
 	case map[string]any:
+		if isUser(t) {
+			return t["name"].(string)
+		}
+		for _, k := range []string{"comments", "worklogs"} { // paged envelopes
+			if es, ok := t[k].([]any); ok {
+				return flat(es)
+			}
+		}
+		if s, ok := flatEntry(t); ok {
+			return s
+		}
 		for _, k := range []string{"displayName", "name", "value", "key", "summary"} {
 			if s, ok := t[k].(string); ok && s != "" {
 				return s
@@ -316,6 +510,96 @@ func flat(v any) string {
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// flatField is flat for a named issue field: a parent renders as "KEY summary".
+func flatField(name string, v any) string {
+	if m, ok := v.(map[string]any); ok && name == "parent" && isIssue(m) {
+		return strings.TrimSpace(str(m, "key") + " " + str(m, "fields", "summary"))
+	}
+	return flat(v)
+}
+
+// isUser reports whether m is a user object: it has name and displayName plus
+// at least one other user-only key (so a component or project is not one).
+func isUser(m map[string]any) bool {
+	if _, ok := m["name"].(string); !ok {
+		return false
+	}
+	if _, ok := m["displayName"].(string); !ok {
+		return false
+	}
+	for _, k := range []string{"key", "emailAddress", "active", "timeZone"} {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// flatEntry renders one comment, worklog, issue link, attachment or issue
+// (subtask) as a single compact entry.
+func flatEntry(m map[string]any) (string, bool) {
+	_, hasAuthor := m["author"].(map[string]any)
+	switch {
+	case hasAuthor && m["body"] != nil: // comment
+		who := str(m, "author", "displayName")
+		if u := str(m, "author", "name"); u != "" && u != who {
+			who = strings.TrimSpace(who + " (" + u + ")")
+		}
+		body, _ := m["body"].(string)
+		return who + " " + date(str(m, "created")) + ": " + compactWiki(body), true
+	case m["timeSpent"] != nil: // worklog
+		return strings.Join(strings.Fields(str(m, "author", "name")+" "+str(m, "timeSpent")+" "+date(str(m, "started"))), " "), true
+	case m["outwardIssue"] != nil || m["inwardIssue"] != nil: // issue link
+		dir, other := "outward", m["outwardIssue"]
+		if other == nil {
+			dir, other = "inward", m["inwardIssue"]
+		}
+		im, _ := other.(map[string]any)
+		return strings.TrimSpace(str(m, "type", dir) + " " + flatIssue(im)), true
+	case m["filename"] != nil: // attachment
+		s := str(m, "filename")
+		if n, ok := m["size"].(float64); ok {
+			s += " (" + humanSize(n) + ")"
+		}
+		return s, true
+	case isIssue(m): // subtask
+		return flatIssue(m), true
+	}
+	return "", false
+}
+
+// compound reports whether x renders as an entry that deserves its own line.
+func compound(x any) bool {
+	m, ok := x.(map[string]any)
+	if !ok || isUser(m) {
+		return false
+	}
+	_, ok = flatEntry(m)
+	return ok
+}
+
+// flatIssue renders an issue (or linked issue) as "KEY [status] summary".
+func flatIssue(m map[string]any) string {
+	s := str(m, "key")
+	if st := str(m, "fields", "status", "name"); st != "" {
+		s += " [" + st + "]"
+	}
+	return strings.TrimSpace(s + " " + str(m, "fields", "summary"))
+}
+
+func humanSize(n float64) string {
+	units := []string{"B", "KB", "MB", "GB"}
+	i := 0
+	for n >= 1024 && i < len(units)-1 {
+		n /= 1024
+		i++
+	}
+	if i == 0 {
+		return strconv.FormatFloat(n, 'f', 0, 64) + "B"
+	}
+	return strings.TrimSuffix(strconv.FormatFloat(n, 'f', 1, 64), ".0") + units[i]
 }
 
 func kv(m map[string]any, keys ...string) {
@@ -336,8 +620,12 @@ func orDash(s string) string {
 // simple runs a no-argument command that returns one JSON object.
 func simple(name string, args []string, call func(*client.Client) (map[string]any, error), show func(map[string]any)) error {
 	fs, c := newFlags(name)
-	if _, err := parse(fs, args); err != nil {
+	pos, err := parse(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 {
+		return usageError(name + ": unexpected argument " + pos[0])
 	}
 	cl, err := c.client()
 	if err != nil {
@@ -362,53 +650,79 @@ func cmdLogin(args []string) error {
 	token := fs.String("token", "", "personal access token")
 	user := fs.String("user", "", "username (basic auth)")
 	pass := fs.String("password", "", "password (basic auth)")
-	if _, err := parse(fs, args); err != nil {
+	pos, err := parse(fs, args)
+	if err != nil {
 		return err
+	}
+	if len(pos) > 0 {
+		return usageError("login takes no arguments, got " + strings.Join(pos, " "))
+	}
+	*url, *token, *user, *pass = strings.TrimSpace(*url), strings.TrimSpace(*token), strings.TrimSpace(*user), strings.TrimSpace(*pass)
+	if *token != "" && (*user != "" || *pass != "") {
+		return usageError("login: --token cannot be combined with --user/--password")
 	}
 	cfg, err := config.LoadFile()
 	if err != nil {
 		return err
 	}
 	in := bufio.NewReader(os.Stdin)
-	ask := func(label string) (string, error) {
-		fmt.Fprintf(os.Stderr, "%s: ", label)
-		s, err := in.ReadString('\n')
-		if err != nil && (err != io.EOF || s == "") {
-			return "", fmt.Errorf("reading %s: %w", label, err)
-		}
-		return strings.TrimSpace(s), nil
-	}
 	if *url != "" {
+		// Credentials saved for another server must never be sent to this one.
+		if cfg.URL != "" && !config.SameServer(cfg.URL, *url) {
+			cfg.Token, cfg.Username, cfg.Password = "", "", ""
+		}
 		cfg.URL = *url
 	}
+	// A token always wins over user/password, so supplying one kind of
+	// credential replaces the other instead of leaving it shadowed.
 	if *token != "" {
-		cfg.Token = *token
+		cfg.Token, cfg.Username, cfg.Password = *token, "", ""
 	}
-	if *user != "" {
-		cfg.Username = *user
-	}
-	if *pass != "" {
-		cfg.Password = *pass
+	if *user != "" || *pass != "" {
+		cfg.Token = ""
+		if *user != "" {
+			cfg.Username = *user
+		}
+		if *pass != "" {
+			cfg.Password = *pass
+		}
 	}
 	if c.insecure {
 		cfg.Insecure = true
 	}
 	if c.caFile != "" {
-		cfg.CAFile = c.caFile
+		abs, err := filepath.Abs(c.caFile)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(abs)
+		if err != nil {
+			return fmt.Errorf("--ca-file: %w", err)
+		}
+		f.Close()
+		cfg.CAFile = abs
 	}
 	if cfg.URL == "" {
-		if cfg.URL, err = ask("Jira URL"); err != nil {
+		if cfg.URL, err = promptLine(in, "Jira URL", false); err != nil {
 			return err
 		}
 	}
 	// Only prompt for a token when no other credentials were supplied.
 	if cfg.Token == "" && cfg.Username == "" {
-		if cfg.Token, err = ask("Personal access token"); err != nil {
+		if cfg.Token, err = promptLine(in, "Personal access token", true); err != nil {
 			return err
 		}
 	}
-	cfg.URL = strings.TrimRight(cfg.URL, "/")
-	if cfg.URL == "" || (cfg.Token == "" && cfg.Username == "") {
+	if cfg.Token == "" && cfg.Username != "" && cfg.Password == "" {
+		if _, ok := ttyState(); !ok {
+			return usageError("login: --user " + cfg.Username + " needs --password (stdin is not a terminal)")
+		}
+		if cfg.Password, err = promptLine(in, "Password for "+cfg.Username, true); err != nil {
+			return err
+		}
+	}
+	cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
+	if cfg.URL == "" || (cfg.Token == "" && (cfg.Username == "" || cfg.Password == "")) {
 		return errors.New("url and token (or user/password) are required")
 	}
 	p, err := config.Save(cfg)
@@ -417,6 +731,68 @@ func cmdLogin(args []string) error {
 	}
 	fmt.Println("saved", p)
 	return nil
+}
+
+// promptLine reads one trimmed line from in after printing label to stderr.
+// With secret set and stdin a terminal, echo is off while typing.
+func promptLine(in *bufio.Reader, label string, secret bool) (string, error) {
+	fmt.Fprintf(os.Stderr, "%s: ", label)
+	if secret {
+		if state, ok := ttyState(); ok {
+			restore := hideEcho(state)
+			defer restore()
+			defer fmt.Fprintln(os.Stderr)
+		}
+	}
+	s, err := in.ReadString('\n')
+	if err != nil && (err != io.EOF || s == "") {
+		return "", fmt.Errorf("reading %s: %w", label, err)
+	}
+	return strings.TrimSpace(s), nil
+}
+
+// ttyState returns the terminal settings of stdin (via `stty -g`) when stdin
+// is a terminal. A pipe, file or /dev/null yields ok == false.
+func ttyState() (state string, ok bool) {
+	fi, err := os.Stdin.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return "", false
+	}
+	cmd := exec.Command("stty", "-g")
+	cmd.Stdin = os.Stdin
+	out, err := cmd.Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(out)), true
+}
+
+// hideEcho turns terminal echo off and returns a func that restores the saved
+// state. It is also restored if the user interrupts the prompt with Ctrl-C.
+func hideEcho(state string) (restore func()) {
+	stty := func(arg string) {
+		cmd := exec.Command("stty", arg)
+		cmd.Stdin = os.Stdin
+		cmd.Run()
+	}
+	stty("-echo")
+	sig := make(chan os.Signal, 1)
+	stop := make(chan struct{})
+	signal.Notify(sig, os.Interrupt)
+	go func() {
+		select {
+		case <-sig:
+			stty(state)
+			fmt.Fprintln(os.Stderr)
+			os.Exit(130)
+		case <-stop:
+		}
+	}()
+	return func() {
+		signal.Stop(sig)
+		close(stop)
+		stty(state)
+	}
 }
 
 // ---- issue ----
@@ -487,7 +863,7 @@ func issueList(args []string) error {
 		for i, is := range res.Issues {
 			rows[i] = []string{is.Key}
 			for _, name := range fields {
-				cell := strings.Join(strings.Fields(flat(is.Fields[name])), " ")
+				cell := strings.Join(strings.Fields(flatField(name, is.Fields[name])), " ")
 				rows[i] = append(rows[i], orDash(date(cell)))
 			}
 		}
@@ -527,7 +903,7 @@ func issueView(args []string) error {
 	fields := splitFields(*fieldsFlag)
 	custom := len(fields) > 0
 	if !custom && !c.raw {
-		fields = []string{"summary", "issuetype", "status", "priority", "assignee", "reporter", "updated", "labels", "description"}
+		fields = []string{"summary", "issuetype", "status", "priority", "assignee", "reporter", "updated", "labels", "parent", "subtasks", "issuelinks", "description"}
 	}
 	m, err := cl.GetIssueFields(pos[0], fields)
 	if err != nil {
@@ -545,7 +921,7 @@ func issueView(args []string) error {
 	row("Key", str(m, "key"))
 	if custom {
 		for _, name := range fields {
-			v := date(flat(get(m, "fields", name)))
+			v := date(flatField(name, get(m, "fields", name)))
 			if name == "description" {
 				v = compactWiki(v)
 			}
@@ -566,6 +942,13 @@ func issueView(args []string) error {
 			names[i] = fmt.Sprint(l)
 		}
 		row("Labels", strings.Join(names, ","))
+	}
+	row("Parent", flatField("parent", get(m, "fields", "parent")))
+	for _, name := range []string{"subtasks", "issuelinks"} {
+		if s := flat(get(m, "fields", name)); s != "" {
+			fmt.Printf("%s:\n  %s\n", map[string]string{"subtasks": "Subtasks", "issuelinks": "Links"}[name],
+				strings.ReplaceAll(s, "\n", "\n  "))
+		}
 	}
 	if d, _ := get(m, "fields", "description").(string); d != "" {
 		fmt.Printf("\n%s\n", compactWiki(d))
@@ -641,7 +1024,8 @@ func issueCreate(args []string) error {
 	return nil
 }
 
-// allowedNames summarises allowedValues compactly (first few names).
+// allowedNames lists every allowed value's name, | separated. There is no
+// cap: a truncated list forces a much larger --json rerun to find a value.
 func allowedNames(v any) string {
 	vals, _ := v.([]any)
 	var names []string
@@ -649,10 +1033,6 @@ func allowedNames(v any) string {
 		if s := flat(x); s != "" {
 			names = append(names, s)
 		}
-	}
-	const max = 8
-	if len(names) > max {
-		return strings.Join(names[:max], "|") + fmt.Sprintf("|+%d", len(names)-max)
 	}
 	return strings.Join(names, "|")
 }
@@ -803,8 +1183,8 @@ func issueAssign(args []string) error {
 	if !set && !*unassign {
 		return usageError("issue assign: --user or --unassign is required")
 	}
-	if *unassign {
-		*user = ""
+	if set && *unassign {
+		return usageError("issue assign: --user and --unassign are mutually exclusive")
 	}
 	cl, err := c.client()
 	if err != nil {
@@ -836,15 +1216,23 @@ func issueAttach(args []string) error {
 	if err := needArgs(pos, 2, "issue attach KEY FILE"); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(pos[1])
+	f, err := os.Open(pos[1])
 	if err != nil {
 		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", pos[1])
 	}
 	cl, err := c.client()
 	if err != nil {
 		return err
 	}
-	if err := cl.Attach(pos[0], pos[1], data); err != nil {
+	if err := cl.Attach(pos[0], pos[1], f, info.Size()); err != nil {
 		return err
 	}
 	return done(c, map[string]any{"key": pos[0], "attached": pos[1]}, "attached "+pos[1]+" to "+pos[0])
@@ -853,11 +1241,11 @@ func issueAttach(args []string) error {
 // done reports success for commands that don't print Jira's response.
 func done(c *common, v any, msg string) error {
 	if c.json {
-		b, err := json.Marshal(v)
+		s, err := encodeJSON(v)
 		if err != nil {
 			return err
 		}
-		fmt.Println(string(b))
+		fmt.Println(s)
 		return nil
 	}
 	fmt.Println(msg)
@@ -907,6 +1295,17 @@ func list(name string, args []string, extra func(*flag.FlagSet) func() error, fe
 	return nil
 }
 
+// limitFlag registers --limit (0 = all) and returns its post-parse check.
+func limitFlag(fs *flag.FlagSet, limit *int) func() error {
+	fs.IntVar(limit, "limit", 0, "maximum number of rows (0 = all)")
+	return func() error {
+		if *limit < 0 {
+			return usageError("--limit must be >= 0")
+		}
+		return nil
+	}
+}
+
 func subcommand(group string, args []string) ([]string, error) {
 	if len(args) == 0 || args[0] != "list" {
 		return nil, usageError(group + ": expected subcommand 'list'")
@@ -920,11 +1319,12 @@ func cmdProject(args []string) error {
 		return err
 	}
 	var lead bool
+	var limit int
 	return list("project list", rest, func(fs *flag.FlagSet) func() error {
 		fs.BoolVar(&lead, "lead", false, "include the project lead column")
-		return nil
+		return limitFlag(fs, &limit)
 	}, func(cl *client.Client) ([]map[string]any, error) {
-		return cl.Projects(lead)
+		return cl.Projects(lead, limit)
 	}, func() []string {
 		if lead {
 			return []string{"KEY", "NAME", "LEAD"}
@@ -944,7 +1344,15 @@ func cmdBoard(args []string) error {
 	if err != nil {
 		return err
 	}
-	return list("board list", rest, nil, (*client.Client).Boards,
+	var name, project string
+	var limit int
+	return list("board list", rest, func(fs *flag.FlagSet) func() error {
+		fs.StringVar(&name, "name", "", "only boards whose name contains this text")
+		fs.StringVar(&project, "project", "", "only boards of this project key or ID")
+		return limitFlag(fs, &limit)
+	}, func(cl *client.Client) ([]map[string]any, error) {
+		return cl.Boards(name, project, limit)
+	},
 		func() []string { return []string{"ID", "TYPE", "NAME"} },
 		func(m map[string]any) []string { return []string{str(m, "id"), str(m, "type"), str(m, "name")} })
 }
@@ -956,17 +1364,19 @@ func cmdSprint(args []string) error {
 	}
 	var board int
 	var state string
+	var limit int
 	return list("sprint list", rest, func(fs *flag.FlagSet) func() error {
 		fs.IntVar(&board, "board", 0, "board ID")
 		fs.StringVar(&state, "state", "", "active, future or closed")
+		checkLimit := limitFlag(fs, &limit)
 		return func() error {
 			if board == 0 {
 				return usageError("sprint list: --board is required")
 			}
-			return nil
+			return checkLimit()
 		}
 	}, func(cl *client.Client) ([]map[string]any, error) {
-		return cl.Sprints(board, state)
+		return cl.Sprints(board, state, limit)
 	}, func() []string { return []string{"ID", "STATE", "NAME", "START", "END"} },
 		func(m map[string]any) []string {
 			return []string{str(m, "id"), str(m, "state"), str(m, "name"),
