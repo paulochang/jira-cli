@@ -54,7 +54,14 @@ func (e *Error) Error() string {
 	if len(parts) == 0 {
 		parts = append(parts, snippet(e.Raw, 200))
 	}
-	return fmt.Sprintf("jira: HTTP %d: %s", e.Status, strings.Join(parts, "; "))
+	msg := strings.Join(parts, "; ")
+	if msg == "" {
+		msg = http.StatusText(e.Status)
+	}
+	if msg == "" {
+		return fmt.Sprintf("jira: HTTP %d", e.Status)
+	}
+	return fmt.Sprintf("jira: HTTP %d: %s", e.Status, msg)
 }
 
 func New(cfg *config.Config) (*Client, error) {
@@ -86,7 +93,6 @@ func New(cfg *config.Config) (*Client, error) {
 	tr.ResponseHeaderTimeout = 60 * time.Second
 	// Following a 301/302/303 would replay a POST/PUT as a bodyless GET
 	// and report success, so surface redirects as errors instead.
-	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
 		BaseURL:  cfg.URL,
 		Token:    cfg.Token,
@@ -96,6 +102,9 @@ func New(cfg *config.Config) (*Client, error) {
 		upload:   &http.Client{Transport: tr, CheckRedirect: noRedirect},
 	}, nil
 }
+
+// noRedirect makes an http.Client hand back a 3xx response instead of following it.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func (c *Client) authorize(req *http.Request) {
 	if c.Token != "" {
@@ -153,7 +162,20 @@ func (c *Client) Upload(path, filename string, r io.Reader, size int64) error {
 	req.ContentLength = int64(len(head)) + size + int64(len(tail))
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("X-Atlassian-Token", "no-check")
-	return c.send(c.upload, req, nil)
+	return c.send(c.uploadClient(), req, nil)
+}
+
+// uploadClient returns the client for uploads: the same transport as HTTP but
+// no total timeout. A Client built without New derives one from HTTP, so Upload
+// neither panics nor follows redirects.
+func (c *Client) uploadClient() *http.Client {
+	if c.upload != nil {
+		return c.upload
+	}
+	if c.HTTP == nil {
+		return &http.Client{CheckRedirect: noRedirect}
+	}
+	return &http.Client{Transport: c.HTTP.Transport, CheckRedirect: noRedirect}
 }
 
 func (c *Client) send(hc *http.Client, req *http.Request, out any) error {
@@ -236,10 +258,12 @@ func parseError(status int, hdr http.Header, data []byte) *Error {
 		}
 	}
 	if status == 401 {
+		// Always carry the hint, whatever filled Messages (an SSO login page's
+		// title says nothing about credentials), but never twice.
 		const hint = "unauthorized (check token/credentials)"
 		if len(e.Messages) == 0 {
 			e.Messages = []string{hint}
-		} else if hdr.Get("X-Authentication-Denied-Reason") != "" {
+		} else if !strings.Contains(strings.Join(e.Messages, "; "), "check token/credentials") {
 			e.Messages[0] = hint + ": " + e.Messages[0]
 		}
 	}

@@ -639,3 +639,73 @@ func TestPagedStopsOnEmptyPage(t *testing.T) {
 		t.Fatalf("len %d reqs %d err %v", len(got), len(*reqs), err)
 	}
 }
+
+func TestUnauthorizedAlwaysHinted(t *testing.T) {
+	const hint = "unauthorized (check token/credentials)"
+	cases := map[string]struct {
+		hdr, body string
+		want      string
+	}{
+		"sso html":   {"", "<html><head><title>Log in - Jira</title></head></html>", "jira: HTTP 401: " + hint + ": Log in - Jira"},
+		"basic fail": {"", "Basic Authentication Failure - Reason : AUTHENTICATED_FAILED", "jira: HTTP 401: " + hint + ": Basic Authentication Failure - Reason : AUTHENTICATED_FAILED"},
+		"denied":     {"CAPTCHA_CHALLENGE", "", "jira: HTTP 401: " + hint + ": CAPTCHA_CHALLENGE"},
+		"json":       {"", `{"errorMessages":["You are not logged in"]}`, "jira: HTTP 401: " + hint + ": You are not logged in"},
+		"fields":     {"", `{"errors":{"x":"y"}}`, "jira: HTTP 401: " + hint + "; x: y"},
+		"empty":      {"", "", "jira: HTTP 401: " + hint},
+		"has hint":   {"", `{"errorMessages":["bad (check token/credentials)"]}`, "jira: HTTP 401: bad (check token/credentials)"},
+	}
+	for name, tc := range cases {
+		c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+			if tc.hdr != "" {
+				w.Header().Set("X-Authentication-Denied-Reason", tc.hdr)
+			}
+			w.WriteHeader(401)
+			io.WriteString(w, tc.body)
+		})
+		_, err := c.Myself()
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%s: got %v want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestEmptyErrorBodyUsesStatusText(t *testing.T) {
+	for _, body := range []string{"", " \n\t "} {
+		c, _ := newServer(t, func(r rec, w http.ResponseWriter) { w.WriteHeader(502); io.WriteString(w, body) })
+		_, err := c.Myself()
+		if err == nil || err.Error() != "jira: HTTP 502: Bad Gateway" {
+			t.Errorf("body %q: %v", body, err)
+		}
+	}
+	// unknown status: no dangling colon
+	if got := (&client.Error{Status: 599}).Error(); got != "jira: HTTP 599" {
+		t.Errorf("unknown status: %q", got)
+	}
+}
+
+func TestUploadWithoutNew(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("X-Atlassian-Token")
+		w.WriteHeader(200)
+	}))
+	t.Cleanup(srv.Close)
+	for name, c := range map[string]*client.Client{
+		"http set": {BaseURL: srv.URL, Token: "t", HTTP: srv.Client()},
+		"bare":     {BaseURL: srv.URL, Token: "t"},
+	} {
+		got = ""
+		if err := c.Upload("/x", "f.txt", strings.NewReader("abc"), 3); err != nil || got != "no-check" {
+			t.Errorf("%s: err %v header %q", name, err, got)
+		}
+	}
+	// still never follows redirects
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	t.Cleanup(redir.Close)
+	c := &client.Client{BaseURL: redir.URL, Token: "t", HTTP: redir.Client()}
+	if err := c.Upload("/x", "f.txt", strings.NewReader("abc"), 3); err == nil || !strings.Contains(err.Error(), "/elsewhere") {
+		t.Errorf("redirect: %v", err)
+	}
+}
