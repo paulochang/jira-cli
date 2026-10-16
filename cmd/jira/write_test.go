@@ -5,6 +5,7 @@ package main
 // so nothing here can reach a real Jira instance.
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -552,5 +554,120 @@ func TestLoginPromptsTrimmedToken(t *testing.T) {
 	want := map[string]any{"url": "https://j.example.com", "token": "pat-from-prompt"}
 	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
 		t.Fatalf("saved = %v\nwant  %v", saved, want)
+	}
+}
+
+func TestLoginNewHostDropsInsecureAndCAFile(t *testing.T) {
+	seedConfig = `{"url":"https://test.example.com","token":"t","insecure":true,"ca_file":"/etc/test-ca.pem"}`
+	t.Cleanup(func() { seedConfig = "" })
+	if _, _, err := runCLI(t, nil, "login", "--url", "https://prod.example.com", "--token", "P"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"url": "https://prod.example.com", "token": "P"}
+	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
+		t.Fatalf("saved = %v\nwant  %v", saved, want)
+	}
+	// Passing it again on the same invocation keeps it.
+	if _, _, err := runCLI(t, nil, "login", "--url", "https://other.example.com", "--token", "P", "--insecure"); err != nil {
+		t.Fatal(err)
+	}
+	if saved := readSavedConfig(t); saved["insecure"] != true {
+		t.Fatalf("saved = %v, want insecure kept", saved)
+	}
+}
+
+func TestLoginExplicitInsecureFalseAndEmptyCAFileClear(t *testing.T) {
+	seedConfig = `{"url":"https://a.example.com","token":"t","insecure":true,"ca_file":"/etc/test-ca.pem"}`
+	t.Cleanup(func() { seedConfig = "" })
+	if _, _, err := runCLI(t, nil, "login", "--insecure=false", "--ca-file", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"url": "https://a.example.com", "token": "t"}
+	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
+		t.Fatalf("saved = %v\nwant  %v", saved, want)
+	}
+}
+
+func TestLoginNewUserDropsSavedPassword(t *testing.T) {
+	seedConfig = `{"url":"https://a.example.com","username":"alice","password":"alicepw"}`
+	t.Cleanup(func() { seedConfig = "" })
+	withStdin(t, "")
+	_, _, err := runCLI(t, nil, "login", "--user", "bob")
+	var ue usageError
+	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "--password") {
+		t.Fatalf("err = %v, want usageError naming --password", err)
+	}
+	if saved := readSavedConfig(t); saved["username"] != "alice" || saved["password"] != "alicepw" {
+		t.Fatalf("config changed despite the error: %v", saved)
+	}
+	// The same user re-passed keeps the saved password.
+	if _, _, err := runCLI(t, nil, "login", "--user", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if saved := readSavedConfig(t); saved["password"] != "alicepw" {
+		t.Fatalf("saved = %v, want password kept", saved)
+	}
+}
+
+func TestLoginPasswordWithoutUserIsUsageError(t *testing.T) {
+	seedConfig = `{"url":"https://a.example.com","token":"tok"}`
+	t.Cleanup(func() { seedConfig = "" })
+	withStdin(t, "newtoken\n")
+	_, _, err := runCLI(t, nil, "login", "--password", "pw")
+	var ue usageError
+	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "--user") {
+		t.Fatalf("err = %v, want usageError naming --user", err)
+	}
+	if saved := readSavedConfig(t); saved["token"] != "tok" || saved["password"] != nil {
+		t.Fatalf("config changed despite the error: %v", saved)
+	}
+}
+
+func TestLoginPasswordIsNotTrimmed(t *testing.T) {
+	if _, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--user", "bob", "--password", "  pw "); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSavedConfig(t)["password"]; got != "  pw " {
+		t.Fatalf("password = %q, want verbatim", got)
+	}
+	// A prompted value only loses its line ending.
+	for in, want := range map[string]string{" pw \r\n": " pw ", " pw \n": " pw ", " pw ": " pw "} {
+		got, err := promptLine(bufio.NewReader(strings.NewReader(in)), "Password", false)
+		if err != nil || got != want {
+			t.Fatalf("promptLine(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+}
+
+func TestIssueAttachFIFOIsSpooled(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "app.log.gz")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skip("mkfifo unavailable:", err)
+	}
+	payload := bytes.Repeat([]byte("piped bytes\n"), 10000)
+	go func() {
+		w, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		w.Write(payload)
+		w.Close()
+	}()
+	_, calls, err := runCLI(t, okJSON(`[{"id":"1"}]`), "issue", "attach", "ACM-1", fifo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("calls = %d", len(calls))
+	}
+	c := calls[0]
+	_, params, _ := mime.ParseMediaType(c.Header.Get("Content-Type"))
+	part, err := multipart.NewReader(bytes.NewReader(c.Body), params["boundary"]).NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(part)
+	if part.FileName() != "app.log.gz" || !bytes.Equal(data, payload) {
+		t.Fatalf("filename = %q, got %d bytes, want %d", part.FileName(), len(data), len(payload))
 	}
 }

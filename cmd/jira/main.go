@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/paulochang/jira-cli/internal/client"
@@ -657,7 +658,10 @@ func cmdLogin(args []string) error {
 	if len(pos) > 0 {
 		return usageError("login takes no arguments, got " + strings.Join(pos, " "))
 	}
-	*url, *token, *user, *pass = strings.TrimSpace(*url), strings.TrimSpace(*token), strings.TrimSpace(*user), strings.TrimSpace(*pass)
+	// Passwords are used verbatim: they may legitimately start or end with whitespace.
+	*url, *token, *user = strings.TrimSpace(*url), strings.TrimSpace(*token), strings.TrimSpace(*user)
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if *token != "" && (*user != "" || *pass != "") {
 		return usageError("login: --token cannot be combined with --user/--password")
 	}
@@ -668,10 +672,20 @@ func cmdLogin(args []string) error {
 	in := bufio.NewReader(os.Stdin)
 	if *url != "" {
 		// Credentials saved for another server must never be sent to this one.
+		// The same goes for TLS settings made for the old server, unless passed again.
 		if cfg.URL != "" && !config.SameServer(cfg.URL, *url) {
 			cfg.Token, cfg.Username, cfg.Password = "", "", ""
+			if !set["insecure"] {
+				cfg.Insecure = false
+			}
+			if !set["ca-file"] {
+				cfg.CAFile = ""
+			}
 		}
 		cfg.URL = *url
+	}
+	if *pass != "" && *user == "" && cfg.Username == "" {
+		return usageError("login: --password needs --user (no username saved)")
 	}
 	// A token always wins over user/password, so supplying one kind of
 	// credential replaces the other instead of leaving it shadowed.
@@ -681,16 +695,22 @@ func cmdLogin(args []string) error {
 	if *user != "" || *pass != "" {
 		cfg.Token = ""
 		if *user != "" {
+			// A saved password belongs to the saved user only.
+			if *user != cfg.Username && *pass == "" {
+				cfg.Password = ""
+			}
 			cfg.Username = *user
 		}
 		if *pass != "" {
 			cfg.Password = *pass
 		}
 	}
-	if c.insecure {
-		cfg.Insecure = true
+	if set["insecure"] {
+		cfg.Insecure = c.insecure
 	}
-	if c.caFile != "" {
+	if set["ca-file"] && c.caFile == "" {
+		cfg.CAFile = ""
+	} else if c.caFile != "" {
 		abs, err := filepath.Abs(c.caFile)
 		if err != nil {
 			return err
@@ -712,6 +732,7 @@ func cmdLogin(args []string) error {
 		if cfg.Token, err = promptLine(in, "Personal access token", true); err != nil {
 			return err
 		}
+		cfg.Token = strings.TrimSpace(cfg.Token)
 	}
 	if cfg.Token == "" && cfg.Username != "" && cfg.Password == "" {
 		if _, ok := ttyState(); !ok {
@@ -733,22 +754,23 @@ func cmdLogin(args []string) error {
 	return nil
 }
 
-// promptLine reads one trimmed line from in after printing label to stderr.
+// promptLine reads one line from in after printing label to stderr, minus its
+// line ending; callers trim what they don't want kept (never for passwords).
 // With secret set and stdin a terminal, echo is off while typing.
 func promptLine(in *bufio.Reader, label string, secret bool) (string, error) {
-	fmt.Fprintf(os.Stderr, "%s: ", label)
+	fmt.Fprintf(stderr, "%s: ", label)
 	if secret {
 		if state, ok := ttyState(); ok {
 			restore := hideEcho(state)
 			defer restore()
-			defer fmt.Fprintln(os.Stderr)
+			defer fmt.Fprintln(stderr)
 		}
 	}
 	s, err := in.ReadString('\n')
 	if err != nil && (err != io.EOF || s == "") {
 		return "", fmt.Errorf("reading %s: %w", label, err)
 	}
-	return strings.TrimSpace(s), nil
+	return strings.TrimRight(s, "\r\n"), nil
 }
 
 // ttyState returns the terminal settings of stdin (via `stty -g`) when stdin
@@ -768,7 +790,7 @@ func ttyState() (state string, ok bool) {
 }
 
 // hideEcho turns terminal echo off and returns a func that restores the saved
-// state. It is also restored if the user interrupts the prompt with Ctrl-C.
+// state. It is also restored if the prompt is interrupted (SIGINT, SIGTERM, SIGQUIT).
 func hideEcho(state string) (restore func()) {
 	stty := func(arg string) {
 		cmd := exec.Command("stty", arg)
@@ -778,7 +800,7 @@ func hideEcho(state string) (restore func()) {
 	stty("-echo")
 	sig := make(chan os.Signal, 1)
 	stop := make(chan struct{})
-	signal.Notify(sig, os.Interrupt)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 	go func() {
 		select {
 		case <-sig:
@@ -1216,23 +1238,42 @@ func issueAttach(args []string) error {
 	if err := needArgs(pos, 2, "issue attach KEY FILE"); err != nil {
 		return err
 	}
+	// Stat before Open: opening a named FIFO would block until a writer shows up.
+	info, err := os.Stat(pos[1])
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory, not a file", pos[1])
+	}
 	f, err := os.Open(pos[1])
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
+	size := info.Size()
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", pos[1])
+		// Pipes, FIFOs and devices (/dev/stdin, <(cmd)) have no known length:
+		// spool to a temp file so the upload gets an exact Content-Length.
+		tmp, err := os.CreateTemp("", "jira-attach-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
+		if size, err = io.Copy(tmp, f); err != nil {
+			return err
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		f = tmp
 	}
 	cl, err := c.client()
 	if err != nil {
 		return err
 	}
-	if err := cl.Attach(pos[0], pos[1], f, info.Size()); err != nil {
+	if err := cl.Attach(pos[0], pos[1], f, size); err != nil {
 		return err
 	}
 	return done(c, map[string]any{"key": pos[0], "attached": pos[1]}, "attached "+pos[1]+" to "+pos[0])
