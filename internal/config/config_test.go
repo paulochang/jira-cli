@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/paulochang/jira-cli/internal/config"
@@ -170,5 +171,64 @@ func TestSaveReplacesLooseFileAtomically(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(filepath.Dir(bad)); len(ents) != 1 {
 		t.Errorf("temp file not cleaned up: %v", ents)
+	}
+}
+
+func TestSaveKeepsSymlink(t *testing.T) {
+	clearEnv(t)
+	d := t.TempDir()
+	target := filepath.Join(d, "dotfiles", "jira.json")
+	os.MkdirAll(filepath.Dir(target), 0o700)
+	os.WriteFile(target, []byte(`{"url":"https://j.example","token":"old"}`), 0o600)
+	link := filepath.Join(d, "cfg", "config.json")
+	os.MkdirAll(filepath.Dir(link), 0o700)
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("JIRA_CONFIG", link)
+	if _, err := config.Save(&config.Config{URL: "https://j.example", Token: "NEW"}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link replaced: %v %v", fi, err)
+	}
+	data, _ := os.ReadFile(target)
+	if !strings.Contains(string(data), `"NEW"`) {
+		t.Errorf("target not updated: %s", data)
+	}
+	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", fi.Mode().Perm())
+	}
+}
+
+func TestPasswordKeepsSpacesDropsCR(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("JIRA_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("JIRA_PASSWORD", " s3cret \r")
+	t.Setenv("JIRA_USER", " bob \r")
+	t.Setenv("JIRA_URL", " https://j.example/ \r\n")
+	c, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Password != " s3cret " || c.Username != "bob" || c.URL != "https://j.example" {
+		t.Errorf("got %q %q %q", c.Password, c.Username, c.URL)
+	}
+	t.Setenv("JIRA_PASSWORD", "pw\r\n")
+	if c, _ = config.Load(); c.Password != "pw" {
+		t.Errorf("crlf password %q", c.Password)
+	}
+}
+
+func TestPathTrimsJiraConfig(t *testing.T) {
+	want := filepath.Join(t.TempDir(), "jira.json")
+	t.Setenv("JIRA_CONFIG", want+"\r")
+	if got, err := config.Path(); err != nil || got != want {
+		t.Errorf("got %q %v", got, err)
+	}
+	t.Setenv("JIRA_CONFIG", " \r")
+	t.Setenv("HOME", "/h")
+	if got, _ := config.Path(); got != filepath.Join("/h", ".config", "jira-cli", "config.json") {
+		t.Errorf("default path %q", got)
 	}
 }

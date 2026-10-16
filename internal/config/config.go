@@ -20,7 +20,7 @@ type Config struct {
 }
 
 func Path() (string, error) {
-	if p := os.Getenv("JIRA_CONFIG"); p != "" {
+	if p := envValue("JIRA_CONFIG"); p != "" {
 		return p, nil
 	}
 	dir, err := os.UserHomeDir()
@@ -56,6 +56,17 @@ func LoadFile() (*Config, error) {
 // as empty.
 func envValue(name string) string { return strings.TrimSpace(os.Getenv(name)) }
 
+// passwordValue returns JIRA_PASSWORD with only a trailing "\r\n" or "\r"
+// (CRLF line ending) removed: a password may legitimately start or end with
+// spaces.
+func passwordValue() string {
+	v := os.Getenv("JIRA_PASSWORD")
+	if s, ok := strings.CutSuffix(v, "\r\n"); ok {
+		return s
+	}
+	return strings.TrimSuffix(v, "\r")
+}
+
 // Load reads the config file (if present) and overlays environment variables.
 func Load() (*Config, error) {
 	c, err := LoadFile()
@@ -71,7 +82,7 @@ func Load() (*Config, error) {
 	if v := envValue("JIRA_USER"); v != "" {
 		c.Username = v
 	}
-	if v := envValue("JIRA_PASSWORD"); v != "" {
+	if v := passwordValue(); v != "" {
 		c.Password = v
 	}
 	if v := envValue("JIRA_CA_FILE"); v != "" {
@@ -113,12 +124,19 @@ func origin(raw string) string {
 // Save writes the config with 0600 permissions. The data goes to a 0600 temp
 // file in the same directory that is renamed over the target, so secrets are
 // never visible with looser permissions and a failed write keeps the old file.
+// A symlinked config file is written through, so the link survives.
 func Save(c *Config) (string, error) {
 	p, err := Path()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(p)
+	// Write through a symlinked config (stow, chezmoi) instead of replacing the
+	// link; a missing or dangling path keeps its own name.
+	target := p
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		target = r
+	}
+	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -147,7 +165,7 @@ func Save(c *Config) (string, error) {
 	if err := f.Close(); err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmp, p); err != nil {
+	if err := os.Rename(tmp, target); err != nil {
 		return "", err
 	}
 	ok = true
