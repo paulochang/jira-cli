@@ -89,3 +89,26 @@ func TestIssueAttachRejectsDirectory(t *testing.T) {
 		t.Fatalf("err %v calls %d", err, len(calls))
 	}
 }
+
+func TestIssueListNegativeLimitIsUsageError(t *testing.T) {
+	_, calls, err := runCLI(t, nil, "issue", "list", "--jql", "x", "--limit", "-1")
+	if !errors.As(err, new(usageError)) || len(calls) != 0 {
+		t.Errorf("err %v (%T), calls %d", err, err, len(calls))
+	}
+}
+
+func TestIssueListShowingLineUsesStderrVar(t *testing.T) {
+	var b strings.Builder
+	old := stderr
+	stderr = &b
+	t.Cleanup(func() { stderr = old })
+	h := func(c call, w http.ResponseWriter) {
+		w.Write([]byte(`{"total":5,"issues":[{"key":"K-1","fields":{"summary":"s"}}]}`))
+	}
+	if _, _, err := runCLI(t, h, "issue", "list", "--jql", "x", "--limit", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.String(); got != "showing 1 of 5 issues\n" {
+		t.Errorf("stderr %q", got)
+	}
+}

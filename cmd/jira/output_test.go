@@ -323,3 +323,109 @@ func TestIssueListJSONSize(t *testing.T) {
 		t.Fatalf("noise left: %s", pruned)
 	}
 }
+
+func TestCompactWikiKeepsNonImageText(t *testing.T) {
+	for _, in := range []string{
+		"if [ ! -f a.txt ]; then cat a.txt|sort; fi; echo done!",
+		"|Done! see log.txt|ok!|",
+	} {
+		if got := compactWiki(in); got != in {
+			t.Errorf("compactWiki(%q) = %q, want unchanged", in, got)
+		}
+	}
+	if got := compactWiki("!http://x/y.png|width=300,height=200!"); got != "!http://x/y.png!" {
+		t.Errorf("url image: %q", got)
+	}
+}
+
+func TestCompactWikiCodeBlocksVerbatim(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"{code}\nsee {color:red} here  \n\n\n\nx!a.png|b!\n{code}", "{code}\nsee {color:red} here  \n\n\n\nx!a.png|b!\n{code}"},
+		{"{color:red}a{color}\n{code:bash|bgColor=#eee}\n{panel:x=y} \n{code}\n\n\n\n{noformat}{color}{noformat}", "a\n{code:bash}\n{panel:x=y} \n{code}\n\n{noformat}{color}{noformat}"},
+		{"x {color:red}\n{code}\n{color:red}  \n\n\n", "x\n{code}\n{color:red}  \n\n\n"}, // unclosed: rest untouched
+	}
+	for _, c := range cases {
+		if got := compactWiki(c.in); got != c.want {
+			t.Errorf("compactWiki(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestCompactWikiPanelKeepsLabel(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"{panel:Notes|bgColor=#eee}", "{panel:Notes}"},
+		{"{panel:title=Notes|bgColor=#eee}", "{panel:Notes}"},
+		{"{panel:Notes}", "{panel:Notes}"},
+	}
+	for _, c := range cases {
+		if got := compactWiki(c.in); got != c.want {
+			t.Errorf("compactWiki(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestPruneStripsUserNoiseUnderAnyKey(t *testing.T) {
+	in := `{"customfield_10100":{"name":"e","displayName":"E","emailAddress":"e@x","key":"JIRAUSER1","timeZone":"Z","active":true}}`
+	got, _ := encodeJSON(prune(unmarshal(t, in)))
+	if want := `{"customfield_10100":{"displayName":"E","name":"e"}}`; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	// top-level user (me) keeps everything
+	me, _ := encodeJSON(prune(unmarshal(t, `{"name":"e","displayName":"E","emailAddress":"e@x","key":"K","active":true}`)))
+	if !strings.Contains(me, "emailAddress") || !strings.Contains(me, `"key":"K"`) {
+		t.Errorf("me pruned: %s", me)
+	}
+	// an issue stays an issue
+	is, _ := encodeJSON(prune(unmarshal(t, `{"links":[{"key":"A-1","fields":{"summary":"s"}}]}`)))
+	if !strings.Contains(is, `"key":"A-1"`) {
+		t.Errorf("issue lost key: %s", is)
+	}
+}
+
+func TestHumanSizeBoundaries(t *testing.T) {
+	for n, want := range map[float64]string{
+		1023: "1023B", 1024: "1KB", 1048575: "1MB", 1048576: "1MB", 1024*1024 - 40: "1MB",
+		1536: "1.5KB", 1073741823: "1GB", 5 * 1024 * 1024 * 1024 * 1024: "5120GB",
+	} {
+		if got := humanSize(n); got != want {
+			t.Errorf("humanSize(%v) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestCompoundListWithLeadingNull(t *testing.T) {
+	links := `[null,{"type":{"outward":"blocks"},"outwardIssue":{"key":"A-1","fields":{"summary":"s"}}},{"type":{"outward":"blocks"},"outwardIssue":{"key":"A-2","fields":{"summary":"t"}}}]`
+	if got, want := flat(unmarshal(t, links)), "blocks A-1 s\nblocks A-2 t"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFlatJSONFallbackNoHTMLEscape(t *testing.T) {
+	if got, want := flat(unmarshal(t, `{"a":"x<y&z>"}`)), `{"a":"x<y&z>"}`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+const commentsIssue = `{"key":"K-1","fields":{"summary":"S","comment":{"comments":[
+ {"author":{"name":"a","displayName":"A"},"created":"2026-10-14T10:00:00.000+0200","body":"x\n\ny"},
+ {"author":{"name":"b","displayName":"B"},"created":"2026-10-15T10:00:00.000+0200","body":"z"}]}}}`
+
+func TestIssueViewFieldsIndentsEntries(t *testing.T) {
+	h := func(c call, w http.ResponseWriter) { fmt.Fprint(w, commentsIssue) }
+	out, _, err := runCLI(t, h, "issue", "view", "K-1", "--fields", "comment,summary")
+	want := "Key: K-1\ncomment:\n  A (a) 2026-10-14: x\n\n    y\n  B (b) 2026-10-15: z\nsummary: S"
+	if err != nil || out != want {
+		t.Errorf("out %q err %v, want %q", out, err, want)
+	}
+}
+
+func TestIssueListFieldsJoinsEntries(t *testing.T) {
+	h := func(c call, w http.ResponseWriter) {
+		fmt.Fprint(w, `{"total":1,"issues":[`+commentsIssue+`]}`)
+	}
+	out, _, err := runCLI(t, h, "issue", "list", "--jql", "x", "--fields", "comment")
+	want := "KEY\tcomment\nK-1\tA (a) 2026-10-14: x y | B (b) 2026-10-15: z"
+	if err != nil || out != want {
+		t.Errorf("out %q err %v, want %q", out, err, want)
+	}
+}

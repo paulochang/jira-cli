@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -224,14 +225,18 @@ var userKeys = map[string]bool{
 
 // shapeNoise lists extra keys to drop from an object, decided by the key it
 // sits under (a global list would also delete issue keys, field IDs and
-// transition IDs). A top-level user object (`me`) has no parent key, so it
-// keeps its emailAddress and the rest.
+// transition IDs). Users are also recognised by shape (isUser) under any
+// parent key; a top-level user object (`me`) has no parent key, so it keeps
+// its emailAddress and the rest.
 func shapeNoise(parent string, m map[string]any) []string {
+	userNoise := []string{"active", "key", "emailAddress", "timeZone"}
 	switch {
 	case userKeys[parent]:
 		if _, ok := m["displayName"]; ok {
-			return []string{"active", "key", "emailAddress", "timeZone"}
+			return userNoise
 		}
+	case parent != "" && isUser(m) && !isIssue(m): // user pickers, watchers, ...
+		return userNoise
 	case parent == "status":
 		return []string{"id", "description"}
 	case parent == "issuetype":
@@ -383,45 +388,82 @@ var (
 	panelRe   = regexp.MustCompile(`\{panel(?::([^}]*))?\}`)
 	codeRe    = regexp.MustCompile(`\{(code|noformat)(?::([^}]*))?\}`)
 	colorRe   = regexp.MustCompile(`\{color(?::[^}]*)?\}`)
-	imageRe   = regexp.MustCompile(`!([^!\n|]+\.[A-Za-z0-9]+)\|[^!\n]*!`)
+	imageRe   = regexp.MustCompile(`(?i)!([^\s!|][^!|\n]*?\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?))\|[^!\n|]*!`)
 	blankRe   = regexp.MustCompile(`\n[ \t\x{a0}]*\n(?:[ \t\x{a0}]*\n)+`)
 	spaceRe   = regexp.MustCompile(`[ \t\x{a0}]+\n`)
 	langParam = regexp.MustCompile(`^[A-Za-z0-9+#_.-]+$`)
 )
 
 // compactWiki strips styling parameters from panels, code, noformat, color
-// and image markup, and collapses blank lines.
+// and image markup, and collapses blank lines. The content of {code} and
+// {noformat} blocks is kept byte-for-byte (an unclosed block runs to the end).
 func compactWiki(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
+	var parts []string // outside text at even indexes, tag+content at odd ones
+	for {
+		loc := codeRe.FindStringSubmatchIndex(s)
+		if loc == nil {
+			parts = append(parts, s)
+			break
+		}
+		parts = append(parts, s[:loc[0]])
+		name := s[loc[2]:loc[3]]
+		raw := compactCodeTag(s[loc[0]:loc[1]])
+		rest := s[loc[1]:]
+		end := strings.Index(rest, "{"+name+"}")
+		if end < 0 {
+			parts = append(parts, raw+rest)
+			break
+		}
+		end += len(name) + 2
+		parts = append(parts, raw+rest[:end])
+		s = rest[end:]
+	}
+	for i := 0; i < len(parts); i += 2 {
+		parts[i] = compactOutside(parts[i])
+	}
+	parts[0] = strings.TrimLeft(parts[0], " \t\n\u00a0")
+	if last := len(parts) - 1; last%2 == 0 {
+		parts[last] = strings.TrimRight(parts[last], " \t\n\u00a0")
+	}
+	return strings.Join(parts, "")
+}
+
+// compactCodeTag drops the styling parameters of an opening {code}/{noformat}
+// tag, keeping its language and title.
+func compactCodeTag(tag string) string {
+	m := codeRe.FindStringSubmatch(tag)
+	var keep []string // language and title carry content; the rest is styling
+	for i, p := range strings.Split(m[2], "|") {
+		if strings.HasPrefix(p, "title=") || i == 0 && m[1] == "code" && langParam.MatchString(p) {
+			keep = append(keep, p)
+		}
+	}
+	if len(keep) == 0 {
+		return "{" + m[1] + "}"
+	}
+	return "{" + m[1] + ":" + strings.Join(keep, "|") + "}"
+}
+
+// compactOutside applies the wiki cleanup rules to text outside code blocks.
+func compactOutside(s string) string {
 	s = panelRe.ReplaceAllStringFunc(s, func(tag string) string {
 		params := panelRe.FindStringSubmatch(tag)[1]
+		first, _, _ := strings.Cut(params, "|")
 		for _, p := range strings.Split(params, "|") {
 			if strings.HasPrefix(p, "title=") {
 				return "{panel:" + strings.TrimPrefix(p, "title=") + "}"
 			}
 		}
-		if params != "" && !strings.ContainsAny(params, "=|") {
-			return tag // {panel:Plain}: not styling
+		if first != "" && !strings.Contains(first, "=") {
+			return "{panel:" + first + "}" // bare title; the rest is styling
 		}
 		return "{panel}"
-	})
-	s = codeRe.ReplaceAllStringFunc(s, func(tag string) string {
-		m := codeRe.FindStringSubmatch(tag)
-		var keep []string // language and title carry content; the rest is styling
-		for i, p := range strings.Split(m[2], "|") {
-			if strings.HasPrefix(p, "title=") || i == 0 && m[1] == "code" && langParam.MatchString(p) {
-				keep = append(keep, p)
-			}
-		}
-		if len(keep) == 0 {
-			return "{" + m[1] + "}"
-		}
-		return "{" + m[1] + ":" + strings.Join(keep, "|") + "}"
 	})
 	s = colorRe.ReplaceAllString(s, "")
 	s = imageRe.ReplaceAllString(s, "!$1!")
 	s = spaceRe.ReplaceAllString(s, "\n")
-	return strings.TrimSpace(blankRe.ReplaceAllString(s, "\n\n"))
+	return blankRe.ReplaceAllString(s, "\n\n")
 }
 
 // get walks nested maps and returns the value, or nil if any step is missing.
@@ -476,14 +518,14 @@ func flat(v any) string {
 	case float64:
 		return strconv.FormatFloat(t, 'f', -1, 64)
 	case []any:
+		if es := entries(t); es != nil {
+			return strings.Join(es, "\n")
+		}
 		parts := make([]string, 0, len(t))
 		for _, x := range t {
 			if s := flat(x); s != "" {
 				parts = append(parts, s)
 			}
-		}
-		if len(t) > 0 && compound(t[0]) {
-			return strings.Join(parts, "\n")
 		}
 		return strings.Join(parts, ",")
 	case map[string]any:
@@ -503,11 +545,11 @@ func flat(v any) string {
 				return s
 			}
 		}
-		b, _ := json.Marshal(prune(t))
-		if string(b) == "null" {
+		b, err := encodeJSON(prune(t))
+		if err != nil || b == "null" {
 			return ""
 		}
-		return string(b)
+		return b
 	default:
 		return fmt.Sprint(v)
 	}
@@ -571,6 +613,40 @@ func flatEntry(m map[string]any) (string, bool) {
 	return "", false
 }
 
+// entries returns the rendered entries of a compound list (or of a paged
+// comments/worklogs envelope), one string per entry (an entry can span lines),
+// or nil when v is not a compound list.
+func entries(v any) []string {
+	switch t := v.(type) {
+	case map[string]any:
+		for _, k := range []string{"comments", "worklogs"} {
+			if es, ok := t[k].([]any); ok {
+				return entries(es)
+			}
+		}
+	case []any:
+		for _, x := range t {
+			if x == nil {
+				continue
+			}
+			if !compound(x) { // the first non-nil element decides
+				return nil
+			}
+			break
+		}
+		var out []string
+		for _, x := range t {
+			if s := flat(x); s != "" {
+				out = append(out, s)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return nil
+}
+
 // compound reports whether x renders as an entry that deserves its own line.
 func compound(x any) bool {
 	m, ok := x.(map[string]any)
@@ -593,7 +669,7 @@ func flatIssue(m map[string]any) string {
 func humanSize(n float64) string {
 	units := []string{"B", "KB", "MB", "GB"}
 	i := 0
-	for n >= 1024 && i < len(units)-1 {
+	for math.Round(n*10)/10 >= 1024 && i < len(units)-1 { // 1023.96KB rounds up to 1024KB
 		n /= 1024
 		i++
 	}
@@ -864,6 +940,9 @@ func issueList(args []string) error {
 	if len(pos) > 0 || *jql == "" {
 		return usageError("issue list: --jql is required")
 	}
+	if *limit < 0 {
+		return usageError("--limit must be >= 0")
+	}
 	cl, err := c.client()
 	if err != nil {
 		return err
@@ -885,13 +964,12 @@ func issueList(args []string) error {
 		for i, is := range res.Issues {
 			rows[i] = []string{is.Key}
 			for _, name := range fields {
-				cell := strings.Join(strings.Fields(flatField(name, is.Fields[name])), " ")
-				rows[i] = append(rows[i], orDash(date(cell)))
+				rows[i] = append(rows[i], orDash(date(listCell(name, is.Fields[name]))))
 			}
 		}
 		table(append([]string{"KEY"}, fields...), rows)
 		if res.Total > len(res.Issues) {
-			fmt.Fprintf(os.Stderr, "showing %d of %d issues\n", len(res.Issues), res.Total)
+			fmt.Fprintf(stderr, "showing %d of %d issues\n", len(res.Issues), res.Total)
 		}
 		return nil
 	}
@@ -903,9 +981,22 @@ func issueList(args []string) error {
 	}
 	table([]string{"KEY", "STATUS", "ASSIGNEE", "SUMMARY"}, rows)
 	if res.Total > len(res.Issues) {
-		fmt.Fprintf(os.Stderr, "showing %d of %d issues\n", len(res.Issues), res.Total)
+		fmt.Fprintf(stderr, "showing %d of %d issues\n", len(res.Issues), res.Total)
 	}
 	return nil
+}
+
+// listCell renders a field as one table cell: whitespace collapsed to single
+// spaces, and the entries of a compound list (comments, links, ...) joined
+// with " | " so their boundaries survive.
+func listCell(name string, v any) string {
+	if es := entries(v); es != nil {
+		for i, e := range es {
+			es[i] = strings.Join(strings.Fields(e), " ")
+		}
+		return strings.Join(es, " | ")
+	}
+	return strings.Join(strings.Fields(flatField(name, v)), " ")
 }
 
 func issueView(args []string) error {
@@ -943,7 +1034,24 @@ func issueView(args []string) error {
 	row("Key", str(m, "key"))
 	if custom {
 		for _, name := range fields {
-			v := date(flatField(name, get(m, "fields", name)))
+			val := get(m, "fields", name)
+			if es := entries(val); es != nil { // like Subtasks/Links: one indented block
+				fmt.Printf("%s:\n", name)
+				for _, e := range es {
+					for i, l := range strings.Split(e, "\n") {
+						switch {
+						case i == 0:
+							fmt.Printf("  %s\n", l)
+						case l == "": // no trailing whitespace on blank lines
+							fmt.Println()
+						default:
+							fmt.Printf("    %s\n", l)
+						}
+					}
+				}
+				continue
+			}
+			v := date(flatField(name, val))
 			if name == "description" {
 				v = compactWiki(v)
 			}
