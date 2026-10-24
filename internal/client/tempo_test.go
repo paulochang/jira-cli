@@ -875,8 +875,16 @@ func TestGetWorklog(t *testing.T) {
 		w.WriteHeader(400)
 		io.WriteString(w, errMissingResp)
 	})
-	if _, err := c.GetWorklog(1); err == nil {
-		t.Error("missing worklog gave no error")
+	if _, err := c.GetWorklog(1); err == nil || err.Error() != "tempo: worklog 1 not found" {
+		t.Errorf("missing worklog: %v", err)
+	}
+	// a 400 that says something keeps Tempo's message
+	c, _ = newServer(t, func(r rec, w http.ResponseWriter) {
+		w.WriteHeader(400)
+		io.WriteString(w, `{"errorMessages":["bad id"]}`)
+	})
+	if _, err := c.GetWorklog(1); err == nil || !strings.Contains(err.Error(), "bad id") {
+		t.Errorf("400 with message: %v", err)
 	}
 }
 

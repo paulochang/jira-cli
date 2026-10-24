@@ -323,10 +323,26 @@ func (c *Client) CreateWorklog(w NewWorklog) ([]Worklog, error) {
 }
 
 // GetWorklog reads one worklog by its Tempo id.
+// A missing worklog is a 400 with an empty Jira-shaped body; that becomes
+// "worklog N not found" instead of the bare body.
 func (c *Client) GetWorklog(id int) (Worklog, error) {
 	var w Worklog
 	err := c.Do("GET", "/rest/tempo-timesheets/4/worklogs/"+strconv.Itoa(id), nil, nil, &w)
+	var e *Error
+	if errors.As(err, &e) && e.Status == 400 && emptyErrorBody(e.Raw) {
+		return w, fmt.Errorf("tempo: worklog %d not found", id)
+	}
 	return w, err
+}
+
+// emptyErrorBody reports whether raw is a Jira error body with no messages.
+func emptyErrorBody(raw string) bool {
+	var p struct {
+		ErrorMessages []string          `json:"errorMessages"`
+		Errors        map[string]string `json:"errors"`
+		Message       string            `json:"message"`
+	}
+	return json.Unmarshal([]byte(raw), &p) == nil && len(p.ErrorMessages) == 0 && len(p.Errors) == 0 && p.Message == ""
 }
 
 // UpdateWorklog replaces a worklog with w (a full PUT body). The response is
