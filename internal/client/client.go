@@ -197,13 +197,18 @@ func (c *Client) send(hc *http.Client, req *http.Request, out any) error {
 		}
 		return e
 	}
-	if out != nil && len(data) > 0 {
-		if err := json.Unmarshal(data, out); err != nil {
-			// Typically a captive portal, SSO page or wrong JIRA_URL answering 200 with HTML.
-			ct, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
-			return fmt.Errorf("jira: %s %s: HTTP %d but response is not JSON (%s): %s",
-				req.Method, req.URL.Path, resp.StatusCode, strings.TrimSpace(ct), bodySummary(data, 200))
-		}
+	var bad bool
+	switch {
+	case out != nil && len(data) > 0:
+		bad = json.Unmarshal(data, out) != nil
+	case out == nil && len(bytes.TrimSpace(data)) > 0:
+		bad = !json.Valid(data)
+	}
+	if bad {
+		// Typically a captive portal, SSO page or wrong JIRA_URL answering 200 with HTML.
+		ct, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+		return fmt.Errorf("jira: %s %s: HTTP %d but response is not JSON (%s): %s",
+			req.Method, req.URL.Path, resp.StatusCode, strings.TrimSpace(ct), bodySummary(data, 200))
 	}
 	return nil
 }

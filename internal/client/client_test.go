@@ -709,3 +709,31 @@ func TestUploadWithoutNew(t *testing.T) {
 		t.Errorf("redirect: %v", err)
 	}
 }
+
+func TestSendRejectsNonJSONWithoutResult(t *testing.T) {
+	const page = "<html><head><title>Sign in to Corp WiFi</title></head><body>hi</body></html>"
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, page)
+	})
+	err := c.Do("POST", "/rest/api/2/issue/K-1/comment", nil, map[string]string{"body": "x"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "not JSON (text/html)") || !strings.Contains(err.Error(), "Sign in to Corp WiFi") {
+		t.Errorf("POST html: %v", err)
+	}
+	if err := c.Upload("/x", "f.txt", strings.NewReader("abc"), 3); err == nil || !strings.Contains(err.Error(), "not JSON (text/html)") {
+		t.Errorf("Upload html: %v", err)
+	}
+
+	c, _ = newServer(t, func(r rec, w http.ResponseWriter) { w.WriteHeader(204) })
+	if err := c.Do("POST", "/x", nil, nil, nil); err != nil {
+		t.Errorf("204: %v", err)
+	}
+	c, _ = newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, "  \n") })
+	if err := c.Do("POST", "/x", nil, nil, nil); err != nil {
+		t.Errorf("whitespace body: %v", err)
+	}
+	c, _ = newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"id":"1"}`) })
+	if err := c.Do("POST", "/x", nil, nil, nil); err != nil {
+		t.Errorf("JSON body with nil out: %v", err)
+	}
+}

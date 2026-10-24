@@ -671,3 +671,19 @@ func TestIssueAttachFIFOIsSpooled(t *testing.T) {
 		t.Fatalf("filename = %q, got %d bytes, want %d", part.FileName(), len(data), len(payload))
 	}
 }
+
+func TestCommentHTML200IsFailure(t *testing.T) {
+	out, calls, err := runCLI(t, func(_ call, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte("<html><head><title>Sign in</title></head></html>"))
+	}, "issue", "comment", "ACM-1", "--body", "hi")
+	if err == nil || !strings.Contains(err.Error(), "not JSON (text/html)") {
+		t.Fatalf("err = %v", err)
+	}
+	if code := exitCode(err, io.Discard); code != 1 {
+		t.Errorf("exit code = %d", code)
+	}
+	if out != "" || len(calls) != 1 {
+		t.Errorf("stdout %q, calls %d", out, len(calls))
+	}
+}
