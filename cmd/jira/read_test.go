@@ -104,3 +104,92 @@ func TestFlagErrorsAreFlagErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestMeOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"full", map[string]any{"name": "jdoe", "displayName": "J Doe", "emailAddress": "j@example.com", "key": "JIRAUSER1", "timeZone": "Europe/Madrid"},
+			"name: jdoe\ndisplayName: J Doe\nemailAddress: j@example.com"},
+		{"no email", map[string]any{"name": "jdoe", "displayName": "J Doe", "key": "JIRAUSER1"},
+			"name: jdoe\ndisplayName: J Doe"},
+	} {
+		out, calls, err := runCLI(t, jsonHandler(tc.body), "me")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if out != tc.want {
+			t.Errorf("%s: stdout = %q, want %q", tc.name, out, tc.want)
+		}
+		if len(calls) != 1 || calls[0].Method != "GET" || calls[0].Path != "/rest/api/2/myself" {
+			t.Errorf("%s: calls = %+v", tc.name, calls)
+		}
+	}
+}
+
+func TestServerInfoOutput(t *testing.T) {
+	h := jsonHandler(map[string]any{"version": "9.17.4", "deploymentType": "Server", "baseUrl": "https://jira.example.com", "buildNumber": 917004})
+	out, calls, err := runCLI(t, h, "serverinfo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "version: 9.17.4\ndeploymentType: Server\nbaseUrl: https://jira.example.com"; out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+	if len(calls) != 1 || calls[0].Method != "GET" || calls[0].Path != "/rest/api/2/serverInfo" {
+		t.Errorf("calls = %+v", calls)
+	}
+}
+
+func TestIssueListDefaultTable(t *testing.T) {
+	var b strings.Builder
+	old := stderr
+	stderr = &b
+	t.Cleanup(func() { stderr = old })
+	// Search keeps paging while startAt < total, so later pages come back empty.
+	h := func(c call, w http.ResponseWriter) {
+		var req struct{ StartAt int }
+		json.Unmarshal(c.Body, &req)
+		issues := []any{}
+		if req.StartAt == 0 {
+			issues = []any{
+				map[string]any{"key": "ACM-1", "fields": map[string]any{
+					"summary":  "first\nline\twith  gaps",
+					"status":   map[string]any{"name": "Open"},
+					"assignee": map[string]any{"name": "jdoe", "displayName": "J Doe"},
+				}},
+				map[string]any{"key": "ACM-2", "fields": map[string]any{
+					"summary": "second",
+					"status":  map[string]any{"name": "Done"},
+				}},
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"total": 5, "issues": issues})
+	}
+	out, calls, err := runCLI(t, h, "issue", "list", "--jql", "project=ACM")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "KEY\tSTATUS\tASSIGNEE\tSUMMARY\nACM-1\tOpen\tjdoe\tfirst line with gaps\nACM-2\tDone\t-\tsecond"
+	if out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+	if got := b.String(); got != "showing 2 of 5 issues\n" {
+		t.Errorf("stderr = %q", got)
+	}
+	if len(calls) == 0 || calls[0].Method != "POST" || calls[0].Path != "/rest/api/2/search" {
+		t.Fatalf("calls = %+v", calls)
+	}
+	var body struct {
+		JQL    string   `json:"jql"`
+		Fields []string `json:"fields"`
+	}
+	if err := json.Unmarshal(calls[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.JQL != "project=ACM" || strings.Join(body.Fields, ",") != "summary,status,assignee" {
+		t.Errorf("body = %s", calls[0].Body)
+	}
+}
