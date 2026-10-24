@@ -1,6 +1,6 @@
 ---
 name: jira-cli
-description: Use the `jira` CLI (Go, installed at ~/go/bin/jira) to query and manage issues on your company's Jira Server 9.17.4 (jira.example.com). Use when the user asks about their Jira issues, a ticket key like ACM-1234, JQL searches, transitions, projects, boards or sprints.
+description: Use the `jira` CLI (Go, installed at ~/go/bin/jira) to query and manage issues on your company's Jira Server 9.17.4 (jira.example.com). Use when the user asks about their Jira issues, a ticket key like ACM-1234, JQL searches, transitions, projects, boards or sprints, or about Tempo: worklogs, timesheets, booking or logging time, required or remaining hours, the approval period, or accounts for an issue.
 ---
 
 # jira CLI (Jira Server 9.17.4, REST v2)
@@ -62,7 +62,7 @@ A request to "look at", "list" or "run the read commands" is never authorisation
 
 `jira tempo log`, `jira tempo edit ID [--hours H] [--comment C] [--account A]` and `jira tempo delete ID` are **dry runs unless `--apply` is given** (edit prints `before:`/`after:`, delete prints the entry; both refuse someone else's worklog without `--force`). Without it, it sends only reads: the schedule, the worklog search, the accounts and the approval period. The CLI derives values the user never typed: the account (last used on the issue, then the issue's default), the 09:00 start and the `fill` hours. So:
 
-1. Run the dry run: `jira tempo log --issue KEY --date D --hours H|fill --comment C [--account A] [--start HH:MM]`, or `jira tempo log --plan FILE|-` for a batch. A batch is a JSON array of `{"date","issue","hours","comment"[,"account","start","billable"]}`. Add `--json` to save it: the saved output can be fed back with `--plan -`.
+1. Run the dry run: `jira tempo log --issue KEY --date D --hours H|fill --comment C [--account A] [--start HH:MM] [--billable H] [--force]`, or `jira tempo log --plan FILE|- [--force]` for a batch. A batch is a JSON array of `{"date","issue","hours","comment"[,"account","start","billable"]}`. Add `--json` to save it: the saved output can be fed back with `--plan -`.
 2. Show the user the result: per day `DATE logged→total (+new) / required`, then the entries with the account and its source, plus any skips and warnings.
 3. Add `--apply` only after the user says yes to that dry run.
 
