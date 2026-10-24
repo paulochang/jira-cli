@@ -27,8 +27,10 @@ func cmdTempo(args []string) error {
 			return tempoAccounts(rest)
 		case "log":
 			return tempoLog(rest)
-		case "edit", "delete":
-			return usageError("tempo " + args[0] + ": not implemented yet")
+		case "edit":
+			return tempoEdit(rest)
+		case "delete":
+			return tempoDelete(rest)
 		}
 	}
 	return usageError("tempo: expected subcommand list, day, period, accounts, log, edit or delete")

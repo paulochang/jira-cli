@@ -321,3 +321,24 @@ func (c *Client) CreateWorklog(w NewWorklog) ([]Worklog, error) {
 	}
 	return out, nil
 }
+
+// GetWorklog reads one worklog by its Tempo id.
+func (c *Client) GetWorklog(id int) (Worklog, error) {
+	var w Worklog
+	err := c.Do("GET", "/rest/tempo-timesheets/4/worklogs/"+strconv.Itoa(id), nil, nil, &w)
+	return w, err
+}
+
+// UpdateWorklog replaces a worklog with w (a full PUT body). The response is
+// ignored: an empty body or any JSON is success.
+func (c *Client) UpdateWorklog(id int, w NewWorklog) error {
+	return c.Do("PUT", "/rest/tempo-timesheets/4/worklogs/"+strconv.Itoa(id), nil, w, nil)
+}
+
+// DeleteWorklog deletes a worklog. An empty body or any JSON is success.
+func (c *Client) DeleteWorklog(id int) error {
+	return c.Do("DELETE", "/rest/tempo-timesheets/4/worklogs/"+strconv.Itoa(id), nil, nil, nil)
+}
+
+// WriteBody maps a read worklog to the write shape (see toWrite).
+func (w Worklog) WriteBody(attrID int) NewWorklog { return toWrite(w, attrID) }

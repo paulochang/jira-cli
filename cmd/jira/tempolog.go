@@ -261,10 +261,27 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 		}
 	}
 
-	// Approval (U7): only open and ready_to_submit periods may be written to.
-	weeks := map[string]bool{}
+	// Approval (U7).
+	var dates []string
 	for _, e := range p.resolved {
-		t, _ := time.Parse("2006-01-02", e.Date)
+		dates = append(dates, e.Date)
+	}
+	aw, ae, err := approvalCheck(cl, me.Key, dates, force, apply)
+	if err != nil {
+		return nil, err
+	}
+	p.warnings = append(p.warnings, aw...)
+	p.errors = append(p.errors, ae...)
+	return p, nil
+}
+
+// approvalCheck applies U7 to the periods containing dates: only open and
+// ready_to_submit periods may be written to. Any other status is a warning in a
+// dry run and an error at --apply unless force.
+func approvalCheck(cl *client.Client, userKey string, dates []string, force, apply bool) (warnings, errs []string, err error) {
+	weeks := map[string]bool{}
+	for _, d := range dates {
+		t, _ := time.Parse("2006-01-02", d)
 		mon, _ := weekOf(t)
 		weeks[mon] = true
 	}
@@ -274,9 +291,9 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 	}
 	sort.Strings(mondays)
 	for _, mon := range mondays {
-		per, err := cl.Period(me.Key, mon)
+		per, err := cl.Period(userKey, mon)
 		if err != nil {
-			return nil, fmt.Errorf("approval period of %s: %w", mon, err)
+			return nil, nil, fmt.Errorf("approval period of %s: %w", mon, err)
 		}
 		status := str(per, "status")
 		if status == "open" || status == "ready_to_submit" {
@@ -287,12 +304,12 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 		from, to := orDefault(str(per, "period", "dateFrom"), mon), orDefault(str(per, "period", "dateTo"), sun)
 		msg := fmt.Sprintf("approval: period %s..%s is %s", from, to, orDefault(status, "unknown"))
 		if apply && !force {
-			p.errors = append(p.errors, msg+", pass --force to write anyway")
+			errs = append(errs, msg+", pass --force to write anyway")
 		} else {
-			p.warnings = append(p.warnings, msg)
+			warnings = append(warnings, msg)
 		}
 	}
-	return p, nil
+	return warnings, errs, nil
 }
 
 type acctOut struct {

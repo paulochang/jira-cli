@@ -1,0 +1,283 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"strconv"
+
+	"github.com/paulochang/jira-cli/internal/client"
+)
+
+// worklogID parses the one positional ID of tempo edit/delete.
+func worklogID(cmd string, pos []string) (int, error) {
+	if len(pos) != 1 {
+		return 0, usageError("tempo " + cmd + ": expected exactly one worklog ID")
+	}
+	id, err := strconv.Atoi(pos[0])
+	if err != nil || id <= 0 {
+		return 0, usageError(fmt.Sprintf("tempo %s: worklog ID must be a positive number, got %q", cmd, pos[0]))
+	}
+	return id, nil
+}
+
+// fetchOwn reads worklog id and refuses someone else's unless force.
+func fetchOwn(cl *client.Client, id int, force bool) (who, client.Worklog, error) {
+	me, err := whoami(cl, "")
+	if err != nil {
+		return me, client.Worklog{}, err
+	}
+	w, err := cl.GetWorklog(id)
+	if err != nil {
+		return me, w, err
+	}
+	if w.Worker != me.Key && !force {
+		return me, w, fmt.Errorf("worklog %d belongs to %s, not to you (%s); pass --force to change it anyway", id, orDefault(w.Worker, "someone else"), me.Key)
+	}
+	return me, w, nil
+}
+
+// worklogView is how edit and delete show a worklog.
+func worklogView(w client.Worklog) map[string]any {
+	start := ""
+	if m := minuteOf(w.Started); len(m) > 11 {
+		start = m[11:]
+	}
+	return map[string]any{"id": w.ID, "date": dayOf(w.Started), "start": start, "issue": w.Issue.Key,
+		"hours": hoursOf(w.Seconds), "billable": hoursOf(w.BillableSeconds), "account": w.Account, "comment": w.Comment}
+}
+
+// printWorklog prints the view as key: value lines under an optional heading.
+func printWorklog(heading string, w client.Worklog, keys ...string) {
+	prefix := ""
+	if heading != "" {
+		fmt.Println(heading + ":")
+		prefix = "  "
+	}
+	v := worklogView(w)
+	for _, k := range keys {
+		switch k {
+		case "hours":
+			fmt.Printf("%s%s: %s\n", prefix, k, hoursText(w.Seconds))
+		case "billable":
+			fmt.Printf("%s%s: %s\n", prefix, k, hoursText(w.BillableSeconds))
+		case "comment":
+			fmt.Printf("%s%s: %s\n", prefix, k, commentCell(w.Comment))
+		default:
+			fmt.Printf("%s%s: %v\n", prefix, k, v[k])
+		}
+	}
+}
+
+// checkApproval applies U7 to the worklog's day: warnings on stderr, errors returned.
+func checkApproval(cl *client.Client, w client.Worklog, force, apply bool) error {
+	warns, errs, err := approvalCheck(cl, w.Worker, []string{dayOf(w.Started)}, force, apply)
+	if err != nil {
+		return err
+	}
+	for _, m := range warns {
+		fmt.Fprintln(stderr, "warning: "+m)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", errs[0])
+	}
+	return nil
+}
+
+func tempoEdit(args []string) error {
+	fs, c := newFlags("tempo edit")
+	var hoursArg, comment, account string
+	var force, apply bool
+	fs.StringVar(&hoursArg, "hours", "", "new hours")
+	fs.StringVar(&comment, "comment", "", "new comment (may be empty)")
+	fs.StringVar(&account, "account", "", "new account key")
+	fs.BoolVar(&force, "force", false, "allow someone else's worklog and approved/submitted periods")
+	fs.BoolVar(&apply, "apply", false, "write the change (default: dry run)")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := worklogID("edit", pos)
+	if err != nil {
+		return err
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !set["hours"] && !set["comment"] && !set["account"] {
+		return usageError("tempo edit: pass at least one of --hours, --comment, --account")
+	}
+	newSec := 0
+	if set["hours"] {
+		h, err := strconv.ParseFloat(hoursArg, 64)
+		if err != nil {
+			return usageError(fmt.Sprintf("tempo edit: --hours must be a number, got %q", hoursArg))
+		}
+		if newSec, err = secondsOf(h); err != nil {
+			return usageError("tempo edit: --hours: " + err.Error())
+		}
+	}
+	if set["account"] && account == "" {
+		return usageError("tempo edit: --account must not be empty")
+	}
+
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	_, before, err := fetchOwn(cl, id, force)
+	if err != nil {
+		return err
+	}
+	if err := checkApproval(cl, before, force, apply); err != nil {
+		return err
+	}
+	after := before
+	if set["comment"] {
+		after.Comment = comment
+	}
+	if set["account"] {
+		after.Account = account
+		accts, err := cl.Accounts(before.Issue.Key)
+		if err != nil {
+			return fmt.Errorf("accounts of %s: %w", before.Issue.Key, err)
+		}
+		found := false
+		for _, a := range accts {
+			found = found || a.Key == account
+		}
+		if !found {
+			fmt.Fprintf(stderr, "warning: account %s is not in the account list of %s\n", account, before.Issue.Key)
+		}
+	}
+	if set["hours"] {
+		after.Seconds = newSec
+		// Billable that equalled the old hours follows the new hours; any other
+		// billable value was set on purpose and stays as read.
+		if before.BillableSeconds == before.Seconds {
+			after.BillableSeconds = newSec
+			fmt.Fprintln(stderr, "note: billable follows the new hours")
+		}
+	}
+	if newSec > before.Seconds {
+		if err := checkRaise(cl, before, after, force); err != nil {
+			return err
+		}
+	}
+
+	if !apply {
+		return printEdit(c, id, before, after, nil)
+	}
+	attrID, err := cl.WorkAttributeID()
+	if err != nil {
+		return err
+	}
+	if err := cl.UpdateWorklog(id, after.WriteBody(attrID)); err != nil {
+		return err
+	}
+	return printEdit(c, id, before, after, func(v map[string]any) error {
+		v["updated"] = id
+		return done(c, v, fmt.Sprintf("updated worklog %d", id))
+	})
+}
+
+// printEdit prints the before and after blocks. With finish set (--apply) the
+// JSON form is handed to it, and the text form is followed by its summary.
+func printEdit(c *common, id int, before, after client.Worklog, finish func(map[string]any) error) error {
+	v := map[string]any{"before": worklogView(before), "after": worklogView(after)}
+	if c.json {
+		if finish != nil {
+			return finish(v)
+		}
+		s, err := encodeJSON(v)
+		if err != nil {
+			return err
+		}
+		fmt.Println(s)
+		return nil
+	}
+	keys := []string{"id", "date", "start", "issue", "hours", "billable", "account", "comment"}
+	printWorklog("before", before, keys...)
+	printWorklog("after", after, keys...)
+	if finish != nil {
+		return finish(v)
+	}
+	return nil
+}
+
+// checkRaise runs the day-cap guard for an edit that raises the hours: the
+// edited entry is the only planned entry, and the worklog itself is not
+// counted among the existing ones.
+func checkRaise(cl *client.Client, before, after client.Worklog, force bool) error {
+	date := dayOf(before.Started)
+	sched, err := cl.Schedule(before.Worker, addDays(date, -7), addDays(date, 7))
+	if err != nil {
+		return err
+	}
+	cap, err := cutDay(sched, date, force)
+	if err != nil {
+		return err
+	}
+	all, err := cl.SearchWorklogs(client.WorklogQuery{From: date, To: date, Workers: []string{before.Worker}})
+	if err != nil {
+		return err
+	}
+	var others []client.Worklog
+	for _, o := range all {
+		if o.ID != before.ID {
+			others = append(others, o)
+		}
+	}
+	e := planEntry{Date: date, Issue: after.Issue.Key, Hours: hours{Seconds: after.Seconds}, Comment: after.Comment, Account: after.Account}
+	res, err := planDay(dayInput{Date: date, Cap: cap, Existing: others}, []planEntry{e})
+	if err != nil {
+		return err
+	}
+	if len(res.Skipped) > 0 {
+		return fmt.Errorf("the edited worklog would duplicate worklog %d (same issue, comment and hours)", res.Skipped[0].ID)
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintln(stderr, "warning: "+w)
+	}
+	return nil
+}
+
+func tempoDelete(args []string) error {
+	fs, c := newFlags("tempo delete")
+	var force, apply bool
+	fs.BoolVar(&force, "force", false, "allow someone else's worklog and approved/submitted periods")
+	fs.BoolVar(&apply, "apply", false, "delete the worklog (default: dry run)")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	id, err := worklogID("delete", pos)
+	if err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	_, w, err := fetchOwn(cl, id, force)
+	if err != nil {
+		return err
+	}
+	if err := checkApproval(cl, w, force, apply); err != nil {
+		return err
+	}
+	v := worklogView(w)
+	delete(v, "start")
+	delete(v, "billable")
+	keys := []string{"id", "date", "issue", "hours", "account", "comment"}
+	if !apply {
+		if c.json {
+			return done(c, v, "")
+		}
+		printWorklog("", w, keys...)
+		return nil
+	}
+	if err := cl.DeleteWorklog(id); err != nil {
+		return err
+	}
+	v["deleted"] = id
+	return done(c, v, fmt.Sprintf("deleted worklog %d: %s %s %sh %s", id, dayOf(w.Started), w.Issue.Key, hoursText(w.Seconds), commentCell(w.Comment)))
+}

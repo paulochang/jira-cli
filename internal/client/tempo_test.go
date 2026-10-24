@@ -857,3 +857,63 @@ func TestCreateWorklogDecodesArrayAndObject(t *testing.T) {
 		t.Errorf("empty: %v %v", ws, err)
 	}
 }
+
+func TestGetWorklog(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, worklogResp) })
+	w, err := c.GetWorklog(9100001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := (*reqs)[0]; r.Method != "GET" || r.Path != "/rest/tempo-timesheets/4/worklogs/9100001" || len(r.Body) != 0 {
+		t.Errorf("request %+v", r)
+	}
+	if w.ID != 9100001 || w.Seconds != 28800 || w.Account != "1000000004" {
+		t.Errorf("decoded %+v", w)
+	}
+	// a missing worklog is a 400 with an empty Jira-shaped body
+	c, _ = newServer(t, func(r rec, w http.ResponseWriter) {
+		w.WriteHeader(400)
+		io.WriteString(w, errMissingResp)
+	})
+	if _, err := c.GetWorklog(1); err == nil {
+		t.Error("missing worklog gave no error")
+	}
+}
+
+func TestUpdateAndDeleteWorklog(t *testing.T) {
+	var one client.Worklog
+	if err := json.Unmarshal([]byte(worklogResp), &one); err != nil {
+		t.Fatal(err)
+	}
+	body := client.ToWrite(one, 1)
+	for name, resp := range map[string]func(w http.ResponseWriter){
+		"204":  func(w http.ResponseWriter) { w.WriteHeader(204) },
+		"json": func(w http.ResponseWriter) { io.WriteString(w, `{"tempoWorklogId":9100001}`) },
+	} {
+		c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { resp(w) })
+		if err := c.UpdateWorklog(9100001, body); err != nil {
+			t.Fatalf("%s update: %v", name, err)
+		}
+		if err := c.DeleteWorklog(9100001); err != nil {
+			t.Fatalf("%s delete: %v", name, err)
+		}
+		put, del := (*reqs)[0], (*reqs)[1]
+		if put.Method != "PUT" || put.Path != "/rest/tempo-timesheets/4/worklogs/9100001" {
+			t.Errorf("%s put %s %s", name, put.Method, put.Path)
+		}
+		want, _ := json.Marshal(body)
+		var wantM map[string]any
+		json.Unmarshal(want, &wantM)
+		if got := put.json(t); !reflect.DeepEqual(got, wantM) || got["timeSpentSeconds"] != 28800.0 {
+			t.Errorf("%s put body %v\nwant %v", name, got, wantM)
+		}
+		if del.Method != "DELETE" || del.Path != "/rest/tempo-timesheets/4/worklogs/9100001" || len(del.Body) != 0 {
+			t.Errorf("%s delete %+v", name, del)
+		}
+	}
+	// a non-JSON 2xx is still an error
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, "<html>login</html>") })
+	if c.UpdateWorklog(1, body) == nil || c.DeleteWorklog(1) == nil {
+		t.Error("non-JSON 2xx accepted")
+	}
+}
