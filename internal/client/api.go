@@ -249,3 +249,10 @@ func (c *Client) Sprints(boardID int, state string, limit int) ([]map[string]any
 func (c *Client) Attach(key, filename string, r io.Reader, size int64) error {
 	return c.Upload("/rest/api/2/issue/"+url.PathEscape(key)+"/attachments", filename, r, size)
 }
+
+// User looks a user up by username (Jira Server has no accountId); the result's
+// "key" is what Tempo calls the worker.
+func (c *Client) User(username string) (map[string]any, error) {
+	var out map[string]any
+	return out, c.Do("GET", "/rest/api/2/user", url.Values{"username": {username}}, nil, &out)
+}

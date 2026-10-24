@@ -32,6 +32,10 @@ Commands:
   project list [--lead] [--limit N]
   board list [--name S] [--project KEY] [--limit N]
   sprint list --board ID [--state active|future|closed] [--limit N]
+  tempo list [--from D] [--to D] [--user U] [--issue KEY]...   (Tempo worklogs; default: this week)
+  tempo day [--from D] [--to D] [--user U]   (per day: required, logged, remaining hours)
+  tempo period [--user U] [--date D]   (approval period and status)
+  tempo accounts KEY   (accounts allowed for an issue; DEFAULT = issue account, LAST = last used)
 
 All commands accept --json (pruned), --raw (JSON without pruning), --insecure and --ca-file.
 Environment: JIRA_URL JIRA_TOKEN JIRA_USER JIRA_PASSWORD JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG
@@ -194,6 +198,8 @@ func run(args []string) error {
 		return cmdBoard(rest)
 	case "sprint":
 		return cmdSprint(rest)
+	case "tempo":
+		return cmdTempo(rest)
 	}
 	return usageError("unknown command " + cmd)
 }
