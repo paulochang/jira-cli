@@ -424,10 +424,6 @@ func TestTempoRangeErrorsAreUsageErrors(t *testing.T) {
 			t.Errorf("%v: sent %d requests", args, len(calls))
 		}
 	}
-	_, _, err := runCLI(t, f.handler, "tempo", "log")
-	if err == nil || err.Error() != "tempo log: not implemented yet" {
-		t.Errorf("log: %v", err)
-	}
 }
 
 func TestTempoPeriod(t *testing.T) {

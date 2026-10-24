@@ -767,3 +767,93 @@ func TestTempoErrorBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateWorklogBody(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `[]`) })
+	b := 5400
+	full := client.NewWorklog{Worker: "alice.example", OriginTaskID: "ACM-10003", Started: "2026-10-20 09:00:00.000",
+		TimeSpentSeconds: 7200, BillableSeconds: &b, Comment: "**ACM-1** <done> & more",
+		Attributes: client.NewContract(1, "1000000004")}
+	if _, err := c.CreateWorklog(full); err != nil {
+		t.Fatal(err)
+	}
+	r := (*reqs)[0]
+	if r.Method != "POST" || r.Path != "/rest/tempo-timesheets/4/worklogs" {
+		t.Errorf("request %s %s", r.Method, r.Path)
+	}
+	want := map[string]any{"worker": "alice.example", "originTaskId": "ACM-10003", "started": "2026-10-20 09:00:00.000",
+		"timeSpentSeconds": 7200.0, "billableSeconds": 5400.0, "comment": "**ACM-1** <done> & more",
+		"attributes": map[string]any{"_Contract_": map[string]any{"name": "Contract", "workAttributeId": 1.0, "value": "1000000004"}}}
+	if got := r.json(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("full body %v\nwant %v", got, want)
+	}
+
+	min := client.NewWorklog{Worker: "w", OriginTaskID: "A-1", Started: "2026-10-20 09:30:00.000", TimeSpentSeconds: 60,
+		Attributes: client.NewContract(1, "X")}
+	if _, err := c.CreateWorklog(min); err != nil {
+		t.Fatal(err)
+	}
+	body := string((*reqs)[1].Body)
+	if strings.Contains(body, "billableSeconds") {
+		t.Errorf("minimal body has billableSeconds: %s", body)
+	}
+	if !strings.Contains(body, `"comment":""`) {
+		t.Errorf("minimal body: %s", body)
+	}
+}
+
+func TestToWriteFromSearchFixture(t *testing.T) {
+	var ws []client.Worklog
+	if err := json.Unmarshal([]byte(searchResp), &ws); err != nil {
+		t.Fatal(err)
+	}
+	n := client.ToWrite(ws[1], 7)
+	b, _ := json.Marshal(n)
+	var got map[string]any
+	json.Unmarshal(b, &got)
+	attrs := got["attributes"].(map[string]any)["_Contract_"].(map[string]any)
+	if attrs["workAttributeId"] != 7.0 || attrs["value"] != "1000000004" || attrs["name"] != "Contract" {
+		t.Errorf("attributes %v", attrs)
+	}
+	if got["worker"] != "alice.example" || got["started"] != "2026-09-28 09:00:00.000" || got["timeSpentSeconds"] != 28800.0 ||
+		got["billableSeconds"] != 28800.0 || got["comment"] != ws[1].Comment {
+		t.Errorf("body %s", b)
+	}
+	// originTaskId is the issue id, as a string.
+	id, ok := got["originTaskId"].(string)
+	if !ok || id == "" || id == "0" || strings.Contains(id, "ACM") {
+		t.Errorf("originTaskId %v", got["originTaskId"])
+	}
+}
+
+func TestWorkAttributeID(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, workAttributeResp) })
+	id, err := c.WorkAttributeID()
+	if err != nil || id != 1 {
+		t.Fatalf("%d %v", id, err)
+	}
+	if r := (*reqs)[0]; r.Method != "GET" || r.Path != "/rest/tempo-core/1/work-attribute" {
+		t.Errorf("request %s %s", r.Method, r.Path)
+	}
+	c, _ = newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `[{"id":2,"key":"Other"}]`) })
+	if _, err := c.WorkAttributeID(); err == nil || err.Error() != "work attribute id unknown" {
+		t.Errorf("not found: %v", err)
+	}
+}
+
+func TestCreateWorklogDecodesArrayAndObject(t *testing.T) {
+	for name, resp := range map[string]string{
+		"array":  `[{"tempoWorklogId":11}]`,
+		"object": `{"tempoWorklogId":11}`,
+	} {
+		c, _ := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, resp) })
+		ws, err := c.CreateWorklog(client.NewWorklog{})
+		if err != nil || len(ws) != 1 || ws[0].ID != 11 {
+			t.Errorf("%s: %v %v", name, ws, err)
+		}
+	}
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) { w.WriteHeader(204) })
+	if ws, err := c.CreateWorklog(client.NewWorklog{}); err != nil || len(ws) != 0 {
+		t.Errorf("empty: %v %v", ws, err)
+	}
+}

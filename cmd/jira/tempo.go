@@ -25,7 +25,9 @@ func cmdTempo(args []string) error {
 			return tempoPeriod(rest)
 		case "accounts":
 			return tempoAccounts(rest)
-		case "log", "edit", "delete":
+		case "log":
+			return tempoLog(rest)
+		case "edit", "delete":
 			return usageError("tempo " + args[0] + ": not implemented yet")
 		}
 	}
@@ -146,21 +148,29 @@ func cut(s string, n int) string {
 // lastUsed maps issue key to the account of the user's most recent worklog on
 // it, from one search over the 365 days before today (no issue filter).
 func lastUsed(cl *client.Client, key string, today time.Time) (map[string]string, error) {
+	last, _, err := lookback(cl, key, today)
+	return last, err
+}
+
+// lookback is lastUsed plus the date of the user's latest worklog of any kind
+// (empty when there is none), from the same single search.
+func lookback(cl *client.Client, key string, today time.Time) (last map[string]string, lastBooked string, err error) {
 	ws, err := cl.SearchWorklogs(client.WorklogQuery{
 		From:    today.AddDate(0, 0, -365).Format("2006-01-02"),
 		To:      today.Format("2006-01-02"),
 		Workers: []string{key},
 	})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	last := map[string]string{}
+	last = map[string]string{}
 	for _, w := range ws { // sorted oldest first, so later ones overwrite
 		if w.Account != "" {
 			last[w.Issue.Key] = w.Account
 		}
+		lastBooked = dayOf(w.Started)
 	}
-	return last, nil
+	return last, lastBooked, nil
 }
 
 // tempoParse parses the flags every read command shares (--user plus whatever

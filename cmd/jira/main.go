@@ -36,6 +36,8 @@ Commands:
   tempo day [--from D] [--to D] [--user U]   (per day: required, logged, remaining hours)
   tempo period [--user U] [--date D]   (approval period and status)
   tempo accounts KEY   (accounts allowed for an issue; DEFAULT = issue account, LAST = last used)
+  tempo log --issue KEY --date D --hours H|fill [--comment C] [--account A] [--start HH:MM] [--billable H] [--force] [--apply]
+  tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
 
 All commands accept --json (pruned), --raw (JSON without pruning), --insecure and --ca-file.
 Environment: JIRA_URL JIRA_TOKEN JIRA_USER JIRA_PASSWORD JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG

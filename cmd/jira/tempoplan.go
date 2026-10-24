@@ -25,6 +25,8 @@ type planEntry struct {
 	Account  string   `json:"account,omitempty"`
 	Start    string   `json:"start,omitempty"` // HH:MM
 	Billable *float64 `json:"billable,omitempty"`
+
+	src string // where Account came from (flag, last-used, issue default); not part of the JSON
 }
 
 // hours is a duration in whole seconds, or the placeholder "fill".

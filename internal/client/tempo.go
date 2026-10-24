@@ -1,10 +1,13 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 )
 
 // Worklog is a Tempo worklog as the CLI reads it. Started keeps Tempo's
@@ -228,6 +231,93 @@ func (c *Client) Accounts(issueKey string) ([]Account, error) {
 		if !found {
 			out = append(out, Account{Key: selected.Key, Name: selected.Name, Selected: true})
 		}
+	}
+	return out, nil
+}
+
+// ContractAttr is the key of Tempo's one work attribute, the account.
+const ContractAttr = "_Contract_"
+
+// AttributeValue is one work attribute of a new worklog.
+type AttributeValue struct {
+	Name            string `json:"name"`
+	WorkAttributeID int    `json:"workAttributeId"`
+	Value           string `json:"value"`
+}
+
+// NewWorklog is the body of a worklog create. BillableSeconds is left out when
+// nil, so Tempo applies its own default. OriginTaskID is the issue key for new
+// entries (toWrite uses the issue id from a read worklog instead).
+type NewWorklog struct {
+	Worker           string                    `json:"worker"`
+	OriginTaskID     string                    `json:"originTaskId"`
+	Started          string                    `json:"started"` // "YYYY-MM-DD HH:MM:00.000"
+	TimeSpentSeconds int                       `json:"timeSpentSeconds"`
+	BillableSeconds  *int                      `json:"billableSeconds,omitempty"`
+	Comment          string                    `json:"comment"`
+	Attributes       map[string]AttributeValue `json:"attributes"`
+}
+
+// NewContract builds the attributes map holding the account.
+func NewContract(attrID int, account string) map[string]AttributeValue {
+	return map[string]AttributeValue{ContractAttr: {Name: "Contract", WorkAttributeID: attrID, Value: account}}
+}
+
+// toWrite maps a read worklog to the write shape, keeping its billable seconds.
+func toWrite(w Worklog, attrID int) NewWorklog {
+	b := w.BillableSeconds
+	return NewWorklog{
+		Worker:           w.Worker,
+		OriginTaskID:     strconv.FormatInt(w.originTaskID, 10),
+		Started:          w.Started,
+		TimeSpentSeconds: w.Seconds,
+		BillableSeconds:  &b,
+		Comment:          w.Comment,
+		Attributes:       NewContract(attrID, w.Account),
+	}
+}
+
+// WorkAttributeID returns the id of the "_Contract_" work attribute.
+func (c *Client) WorkAttributeID() (int, error) {
+	var attrs []struct {
+		ID  int    `json:"id"`
+		Key string `json:"key"`
+	}
+	if err := c.Do("GET", "/rest/tempo-core/1/work-attribute", nil, nil, &attrs); err != nil {
+		return 0, err
+	}
+	for _, a := range attrs {
+		if a.Key == ContractAttr {
+			return a.ID, nil
+		}
+	}
+	return 0, errors.New("work attribute id unknown")
+}
+
+// CreateWorklog creates a worklog. The response shape is unverified, so it
+// accepts a JSON array of worklogs or a single worklog object (an empty body
+// gives no worklogs).
+func (c *Client) CreateWorklog(w NewWorklog) ([]Worklog, error) {
+	var raw json.RawMessage
+	if err := c.Do("POST", "/rest/tempo-timesheets/4/worklogs", nil, w, &raw); err != nil {
+		return nil, err
+	}
+	raw = bytes.TrimSpace(raw)
+	out := []Worklog{}
+	switch {
+	case len(raw) == 0 || string(raw) == "null":
+	case raw[0] == '[':
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+	case raw[0] == '{':
+		var one Worklog
+		if err := json.Unmarshal(raw, &one); err != nil {
+			return nil, err
+		}
+		out = append(out, one)
+	default:
+		return nil, fmt.Errorf("tempo create: unexpected response %s", raw)
 	}
 	return out, nil
 }
