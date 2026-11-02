@@ -17,6 +17,7 @@ go test ./...                       # all tests, fully offline
 go test ./cmd/jira -run TestIssueTransition -v   # a single test / group
 go install ./cmd/jira               # install the global binary to ~/go/bin/jira
 cp skill/jira-cli/SKILL.md ~/.claude/skills/jira-cli/SKILL.md   # install the skill
+scripts/package-macos.sh [VERSION]  # universal binary -> dist/jira-VERSION.pkg (installs /usr/local/bin/jira) inside dist/jira-VERSION.dmg; signs/notarizes when identities and NOTARY_PROFILE exist
 ```
 
 Tests never touch a real Jira: they use `httptest` servers, and CLI-level tests override `JIRA_URL`, `JIRA_TOKEN` and `JIRA_CONFIG`. Keep it that way.
