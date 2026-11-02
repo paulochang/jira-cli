@@ -67,7 +67,7 @@ mkdir -p "$BUILD/root/usr/local/bin" "$BUILD/dmg"
 echo "==> building jira $VERSION (arm64, amd64)"
 for arch in arm64 amd64; do
 	CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" \
-		go build -trimpath -ldflags "-s -w" -o "$BUILD/jira-$arch" ./cmd/jira
+		go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$BUILD/jira-$arch" ./cmd/jira
 done
 BIN="$BUILD/root/usr/local/bin/jira"
 lipo -create -output "$BIN" "$BUILD/jira-arm64" "$BUILD/jira-amd64"

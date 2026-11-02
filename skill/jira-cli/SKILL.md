@@ -29,6 +29,7 @@ Never print, echo or `Read` the `.env` file: it holds the PAT. If a command stil
 | Command | Purpose |
 |---|---|
 | `jira me` / `jira serverinfo` | Connectivity and auth check |
+| `jira version` | CLI version and commit (no request) |
 | `jira issue list --jql "<JQL>" [--limit N] [--fields a,b,c]` | Search (default limit 50, `0` = all). Default columns KEY, STATUS, ASSIGNEE, SUMMARY; `--fields` replaces them with KEY plus the named fields (e.g. `summary,status,fixVersions,updated`), and with `--json` limits the JSON too. User fields (`assignee`, `reporter`, ...) print as the username, ready for `--assignee`/`assign --user`/JQL |
 | `jira issue view KEY [--fields a,b,c]` | Default fields (including parent, subtasks and links when present) and description (wiki markup, styling stripped). `--fields` fetches and prints only the named Jira fields (e.g. `summary,status,fixVersions,customfield_10010`), cheapest for targeted lookups; with `--json` it also limits the JSON. Compound fields print compactly: `comment` as `Name (user) date: body` per comment, `issuelinks`/`subtasks` as `KEY [status] summary`, `parent` as `KEY summary`, `attachment` as `file (size)`. Several entries print one per line, indented under the field name; in `issue list --fields` cells they are joined with ` | ` |
 | `jira issue transition KEY` | **Without `--to`** it only lists available transitions (ID, NAME, TO) |
@@ -79,7 +80,7 @@ Once part of a plan has been applied, change a comment with `tempo edit ID --com
 - Descriptions and comments are plain wiki markup strings, not ADF.
 - Auth is a Personal Access Token sent as a Bearer header.
 - API errors print as `error: jira: HTTP <code>: <messages>` (exit 1); for HTML error pages the message is the page title or Jira's auth-denied reason, and a 401 adds `unauthorized (check token/credentials)`. A 200 that isn't JSON (proxy, captive portal, wrong `JIRA_URL`) reports `HTTP 200 but response is not JSON`.
-- Usage and flag errors print two lines, `error: <msg>` plus `run 'jira help' for usage` or `run 'jira <cmd> -h' for flags` (exit 2). Commands without arguments (`me`, `serverinfo`, `login`) reject extra positionals.
+- Usage and flag errors print two lines, `error: <msg>` plus `run 'jira help' for usage` or `run 'jira <cmd> -h' for flags` (exit 2). Commands without arguments (`me`, `serverinfo`, `login`, `version`) reject extra positionals.
 
 ## Known gaps
 

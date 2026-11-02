@@ -21,6 +21,7 @@ Commands:
   login [--url U] [--token T | --user N --password P]   save connection settings
   me                            show the current user
   serverinfo                    show server information
+  version                       show the CLI version and commit
   issue list --jql Q [--limit N] [--fields a,b,c]
   issue view KEY [--fields a,b,c]
   issue fields --project P [--type T] [--required]   (createmeta: types, or fields of a type)
@@ -184,6 +185,8 @@ func run(args []string) error {
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
+	case "version", "--version":
+		return cmdVersion(rest)
 	case "login":
 		return cmdLogin(rest)
 	case "me":
