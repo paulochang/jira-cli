@@ -43,7 +43,8 @@ Commands:
   tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (dry run unless --apply)
   tempo delete ID [--force] [--apply]   (dry run unless --apply)
 
-All commands accept --json (pruned), --raw (JSON without pruning), --insecure and --ca-file.
+All commands accept --json (pruned; not for check), --raw (JSON without pruning), --insecure and --ca-file.
+Run 'jira <command> -h' for its flags (e.g. jira issue list -h).
 Environment: JIRA_URL JIRA_TOKEN JIRA_USER JIRA_PASSWORD JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG
 `
 

@@ -19,7 +19,8 @@ A failure with `no Jira URL configured`, `no credentials configured` or a 401 (`
 |---|---|
 | `jira me` / `jira serverinfo` | Connectivity and auth check |
 | `jira version` | CLI version and commit (no request) |
-| `jira check [--project KEY]` | Verifies the credentials and lists, as `yes`/`no` lines, which command groups the user's Jira permissions allow (Jira Server PATs have no scopes; reads only). Without `--project` Jira answers with no project context. `--url U --token-stdin` checks a token before saving it |
+| `jira help` / `jira <command> -h` | All commands / one command's flags (no request) |
+| `jira check [--project KEY]` | Verifies the credentials and lists, as `yes`/`no` lines, which command groups the user's Jira permissions allow (Jira Server PATs have no scopes; reads only). Without `--project` Jira answers with no project context. `--url U --token-stdin` checks a token before saving it. Its `--json` is not pruned, so `"allowed":false` is kept |
 | `jira issue list --jql "<JQL>" [--limit N] [--fields a,b,c]` | Search (default limit 50, `0` = all). Default columns KEY, STATUS, ASSIGNEE, SUMMARY; `--fields` replaces them with KEY plus the named fields (e.g. `summary,status,fixVersions,updated`), and with `--json` limits the JSON too. User fields (`assignee`, `reporter`, ...) print as the username, ready for `--assignee`/`assign --user`/JQL |
 | `jira issue view KEY [--fields a,b,c]` | Default fields (including parent, subtasks and links when present) and description (wiki markup, styling stripped). `--fields` fetches and prints only the named Jira fields (e.g. `summary,status,fixVersions,customfield_10010`), cheapest for targeted lookups; with `--json` it also limits the JSON. Compound fields print compactly: `comment` as `Name (user) date: body` per comment, `issuelinks`/`subtasks` as `KEY [status] summary`, `parent` as `KEY summary`, `attachment` as `file (size)`. Several entries print one per line, indented under the field name; in `issue list --fields` cells they are joined with ` | ` |
 | `jira issue transition KEY` | **Without `--to`** it only lists available transitions (ID, NAME, TO) |
@@ -74,7 +75,7 @@ Once part of a plan has been applied, change a comment with `tempo edit ID --com
 
 ## Known gaps
 
-- Jira write commands (create, comment, transition --to, assign, attach, login) are tested end to end against a fake server only; they have not been run against the live 9.17.4 server (only read commands, including `issue fields`, have). Tempo `log`, `edit` and `delete` with `--apply` have each run live once.
+- Jira write commands (create, comment, transition --to, assign, attach) are tested end to end against a fake server only; they have not been run against the live 9.17.4 server (only read commands, including `issue fields`, have). Tempo `log`, `edit` and `delete` with `--apply` have each run live once.
 - `tempo accounts`: whether global accounts need a separate call is unverified (no tested issue had one).
 - `issue create` does not validate `--field` values against createmeta; Jira's field errors are printed as returned.
 - The streamed upload and the no-echo `login` prompt are tested offline only.

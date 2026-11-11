@@ -105,10 +105,10 @@ cat >"$APP/Contents/Info.plist" <<EOF
 EOF
 
 # The jira-cli skill as a Claude Code plugin in a local (directory)
-# marketplace. Jira Setup registers it per user with `claude plugin`; Claude
-# loads a directory marketplace's plugin in place, so a newer .pkg takes
-# effect at the next session. Both manifests carry $VERSION: `plugin update`
-# compares versions.
+# marketplace. Jira Setup registers it per user with `claude plugin`. Claude
+# Code copies the plugin into ~/.claude/plugins/cache at install and update,
+# so a newer .pkg takes effect only after `plugin update` (Jira Setup's Update
+# button). Both manifests carry $VERSION: `plugin update` compares versions.
 echo "==> building the Claude Code plugin"
 MKT="$BUILD/root/usr/local/share/jira-cli/claude-plugin"
 PLUGIN="$MKT/plugins/jira-cli"
