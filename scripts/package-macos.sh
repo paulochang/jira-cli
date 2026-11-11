@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # Build a macOS installer for the jira CLI: a universal (arm64 + amd64)
-# binary in a .pkg that installs /usr/local/bin/jira, wrapped in a .dmg.
+# binary in a .pkg that installs /usr/local/bin/jira and /Applications/Jira
+# Setup.app (macos/JiraSetup.swift: paste a token, check it, save it; install
+# the Claude Code plugin), opened after a double-click install
+# (macos/scripts/postinstall), plus the jira-cli skill as a Claude Code plugin
+# in /usr/local/share/jira-cli/claude-plugin. The .pkg is wrapped in a .dmg.
+# The plugin and the bare skill also come out as jira-cli-VERSION.plugin and
+# jira-cli-skill-VERSION.zip, for a manual upload to the Claude app.
+# Needs Go and Xcode's swiftc; validates the plugin when claude is on PATH.
 #
 #   scripts/package-macos.sh [VERSION]      # default 0.1.0, or $VERSION
 #
 # Signing and notarization are used when available and skipped otherwise:
-#   - the binary is signed with the first "Developer ID Application"
-#     identity in the keychain (override: APP_IDENTITY), the .dmg too when it
-#     is notarized;
+#   - the binary and the app are signed with the first "Developer ID
+#     Application" identity in the keychain (override: APP_IDENTITY), the .dmg
+#     too when it is notarized;
 #   - the .pkg is signed with a "Developer ID Installer" identity (override:
 #     INSTALLER_IDENTITY); without one it is unsigned;
 #   - with TEAM_ID set, only that team's identities are used (identities of
@@ -22,10 +29,13 @@ cd "$(dirname "$0")/.."
 
 VERSION="${1:-${VERSION:-0.1.0}}"
 PKG_ID="io.github.paulochang.jira-cli"
+PLUGIN_MARKETPLACE="jira-cli-marketplace" # also in macos/JiraSetup.swift
 DIST="dist"
 BUILD="$DIST/build"
 PKG="$DIST/jira-$VERSION.pkg"
 DMG="$DIST/jira-$VERSION.dmg"
+PLUGIN_ZIP="$DIST/jira-cli-$VERSION.plugin"
+SKILL_ZIP="$DIST/jira-cli-skill-$VERSION.zip"
 
 if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
 	echo "error: version must be dotted numbers (e.g. 0.1.0), got '$VERSION'" >&2
@@ -61,8 +71,9 @@ notarize() { # $1 = file
 	xcrun stapler staple "$1"
 }
 
-rm -rf "$BUILD" "$PKG" "$DMG"
-mkdir -p "$BUILD/root/usr/local/bin" "$BUILD/dmg"
+rm -rf "$BUILD" "$PKG" "$DMG" "$PLUGIN_ZIP" "$SKILL_ZIP"
+APP="$BUILD/root/Applications/Jira Setup.app"
+mkdir -p "$BUILD/root/usr/local/bin" "$APP/Contents/MacOS" "$BUILD/dmg"
 
 echo "==> building jira $VERSION (arm64, amd64)"
 for arch in arm64 amd64; do
@@ -73,11 +84,78 @@ BIN="$BUILD/root/usr/local/bin/jira"
 lipo -create -output "$BIN" "$BUILD/jira-arm64" "$BUILD/jira-amd64"
 chmod 755 "$BIN"
 
-if [[ -n "$APP_IDENTITY" ]]; then
-	echo "==> signing binary: $(describe "$APP_IDENTITY") [$APP_IDENTITY]"
-	codesign --force --options runtime --timestamp -s "$APP_IDENTITY" "$BIN"
+echo "==> building Jira Setup.app (arm64, x86_64)"
+for arch in arm64 x86_64; do
+	xcrun swiftc -parse-as-library -O -target "$arch-apple-macos15" \
+		macos/JiraSetup.swift -o "$BUILD/setup-$arch"
+done
+lipo -create -output "$APP/Contents/MacOS/Jira Setup" "$BUILD/setup-arm64" "$BUILD/setup-x86_64"
+cat >"$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>CFBundleExecutable</key><string>Jira Setup</string>
+	<key>CFBundleIdentifier</key><string>$PKG_ID.setup</string>
+	<key>CFBundleName</key><string>Jira Setup</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>$VERSION</string>
+	<key>CFBundleVersion</key><string>$VERSION</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
+</dict></plist>
+EOF
+
+# The jira-cli skill as a Claude Code plugin in a local (directory)
+# marketplace. Jira Setup registers it per user with `claude plugin`; Claude
+# loads a directory marketplace's plugin in place, so a newer .pkg takes
+# effect at the next session. Both manifests carry $VERSION: `plugin update`
+# compares versions.
+echo "==> building the Claude Code plugin"
+MKT="$BUILD/root/usr/local/share/jira-cli/claude-plugin"
+PLUGIN="$MKT/plugins/jira-cli"
+mkdir -p "$MKT/.claude-plugin" "$PLUGIN/.claude-plugin" "$PLUGIN/skills/jira-cli"
+cp skill/jira-cli/SKILL.md "$PLUGIN/skills/jira-cli/SKILL.md"
+DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on jira.example.com."
+cat >"$MKT/.claude-plugin/marketplace.json" <<EOF
+{
+  "name": "$PLUGIN_MARKETPLACE",
+  "description": "The jira CLI's Claude Code plugin, installed by the jira macOS installer.",
+  "owner": { "name": "jira-cli" },
+  "plugins": [
+    { "name": "jira-cli", "source": "./plugins/jira-cli", "version": "$VERSION", "description": "$DESC" }
+  ]
+}
+EOF
+cat >"$PLUGIN/.claude-plugin/plugin.json" <<EOF
+{
+  "name": "jira-cli",
+  "version": "$VERSION",
+  "description": "$DESC",
+  "author": { "name": "jira-cli" }
+}
+EOF
+if command -v claude >/dev/null; then
+	claude plugin validate "$MKT" </dev/null >/dev/null || { claude plugin validate "$MKT" </dev/null; exit 1; }
+	claude plugin validate "$PLUGIN" </dev/null >/dev/null || { claude plugin validate "$PLUGIN" </dev/null; exit 1; }
 else
-	echo "==> no Developer ID Application identity: binary stays ad-hoc signed"
+	echo "    claude not found: plugin manifests not validated"
+fi
+
+# The same skill for a manual upload to the Claude app (or claude.ai): the
+# plugin as a .plugin zip (manifest at the root), and the bare skill as a zip
+# holding jira-cli/SKILL.md. -X leaves out extended attributes and uid/gid.
+echo "==> building $PLUGIN_ZIP and $SKILL_ZIP"
+(cd "$PLUGIN" && zip -X -q -r "$OLDPWD/$PLUGIN_ZIP" .claude-plugin skills)
+(cd "$PLUGIN/skills" && zip -X -q -r "$OLDPWD/$SKILL_ZIP" jira-cli)
+
+# codesign refuses bundles with Finder info or resource forks ("detritus").
+xattr -cr "$BUILD/root"
+if [[ -n "$APP_IDENTITY" ]]; then
+	echo "==> signing binary and app: $(describe "$APP_IDENTITY") [$APP_IDENTITY]"
+	codesign --force --options runtime --timestamp -s "$APP_IDENTITY" "$BIN"
+	codesign --force --options runtime --timestamp -s "$APP_IDENTITY" "$APP"
+else
+	echo "==> no Developer ID Application identity: binary and app stay ad-hoc signed"
+	codesign --force -s - "$APP"
 fi
 
 echo "==> building $PKG"
@@ -92,7 +170,12 @@ fi
 # Installer turns back into attributes (not files). Clear what can be cleared;
 # com.apple.provenance can't be removed, so its ._ entries remain.
 xattr -cr "$BUILD/root"
+# pkgbuild makes an app relocatable by default: Installer would then update a
+# copy found elsewhere on disk instead of installing to /Applications.
+pkgbuild --analyze --root "$BUILD/root" "$BUILD/components.plist" >/dev/null
+plutil -replace 0.BundleIsRelocatable -bool NO "$BUILD/components.plist"
 pkgbuild --root "$BUILD/root" --install-location / \
+	--component-plist "$BUILD/components.plist" --scripts macos/scripts \
 	--identifier "$PKG_ID" --version "$VERSION" \
 	${sign_pkg[@]+"${sign_pkg[@]}"} "$PKG"
 [[ -n "$NOTARY_PROFILE" ]] && notarize "$PKG"
@@ -104,7 +187,8 @@ jira $VERSION - command-line client for Jira (jira.example.com)
 
 Install
   Double-click "Install jira $VERSION.pkg". It installs /usr/local/bin/jira
-  (one universal binary for Apple Silicon and Intel Macs).
+  (one universal binary for Apple Silicon and Intel Macs) and the Jira Setup
+  app, which opens when the installation finishes.
 
   If macOS says the installer "can't be opened" or "Apple could not verify"
   it, click Done, then open System Settings > Privacy & Security, scroll
@@ -113,21 +197,36 @@ Install
 Set up
   1. Create a personal access token in Jira: your avatar > Profile >
      Personal Access Tokens > Create token.
-  2. In Terminal:
-       jira login --url https://jira.example.com
-     and paste the token when asked. It is saved to
-     ~/.config/jira-cli/config.json.
-  3. Check it works:
-       jira me
-       jira help
+  2. In Jira Setup (in Applications; it opens after installing), paste the
+     token and click "Save & Verify". It checks the token, saves it in your
+     Keychain and lists what you can do with it. "Verify" (empty field)
+     checks the saved token again.
+
+     In Terminal instead:
+       jira login --url https://jira.example.com   (paste the token)
+       jira check
+  3. jira help lists all commands.
+  4. Using Claude Code? Click "Install" under Claude Code in Jira Setup. It
+     adds the jira-cli plugin, which teaches Claude the jira commands, to
+     your Claude Code. Restart Claude Code to load it. After installing a
+     newer jira, click "Update" there.
+
+     In Terminal instead:
+       claude plugin marketplace add /usr/local/share/jira-cli/claude-plugin
+       claude plugin install jira-cli@$PLUGIN_MARKETPLACE
 
   If "jira" is not found, open a new Terminal window. If "jira" runs a
   different program, another one comes first on your PATH (for example
   Homebrew's in /opt/homebrew/bin or ~/go/bin/jira); see: which -a jira
 
 Uninstall
+  claude plugin uninstall jira-cli@$PLUGIN_MARKETPLACE
+  claude plugin marketplace remove $PLUGIN_MARKETPLACE
   sudo rm /usr/local/bin/jira
+  sudo rm -rf /usr/local/share/jira-cli
+  sudo rm -rf "/Applications/Jira Setup.app"
   sudo pkgutil --forget $PKG_ID
+  security delete-generic-password -s jira-cli
   rm -rf ~/.config/jira-cli
 EOF
 hdiutil create -quiet -volname "jira $VERSION" -srcfolder "$BUILD/dmg" \
@@ -142,4 +241,4 @@ fi
 
 rm -rf "$BUILD"
 echo "==> done"
-ls -l "$PKG" "$DMG"
+ls -l "$PKG" "$DMG" "$PLUGIN_ZIP" "$SKILL_ZIP"

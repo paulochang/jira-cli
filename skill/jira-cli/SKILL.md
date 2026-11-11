@@ -1,28 +1,17 @@
 ---
 name: jira-cli
-description: Use the `jira` CLI (Go, installed at ~/go/bin/jira) to query and manage issues on your company's Jira Server 9.17.4 (jira.example.com). Use when the user asks about their Jira issues, a ticket key like ACM-1234, JQL searches, transitions, projects, boards or sprints, or about Tempo: worklogs, timesheets, booking or logging time, required or remaining hours, the approval period, or accounts for an issue.
+description: Use the `jira` CLI (on PATH: /usr/local/bin/jira from the macOS installer, or ~/go/bin/jira from go install) to query and manage issues on your company's Jira Server 9.17.4 (jira.example.com). Use when the user asks about their Jira issues, a ticket key like ACM-1234, JQL searches, transitions, projects, boards or sprints, or about Tempo: worklogs, timesheets, booking or logging time, required or remaining hours, the approval period, or accounts for an issue.
 ---
 
 # jira CLI (Jira Server 9.17.4, REST v2)
 
-Source: `/path/to/jira-cli`; this skill is `skill/jira-cli/SKILL.md` there, so edit that copy and install it with `cp`. Reinstall the CLI after code changes with `go install ./cmd/jira`. `go test ./...` there is safe to run: every test, including the CLI-level write-command tests, runs against a local fake server and never contacts Jira.
-
 ## Configuration
 
-The CLI reads real environment variables (`JIRA_URL`, `JIRA_TOKEN`, optionally `JIRA_USER`/`JIRA_PASSWORD`, `JIRA_INSECURE`, `JIRA_CA_FILE`) or `~/.config/jira-cli/config.json`. A non-empty environment variable (whitespace-trimmed, so a CRLF `.env` is fine; `JIRA_PASSWORD` only loses a trailing `\r`) overrides the file, but an empty one doesn't clear a file value, `JIRA_INSECURE` can only turn insecure mode on, and a token from either source beats user/password. It does **not** load `.env` files itself. Each Bash call is a fresh shell, so load the credentials inline in the same call, with a fallback:
+The credentials are already saved. Jira Setup (installed with the CLI in `/Applications`) or `jira login` stores the server URL in `~/.config/jira-cli/config.json` and, on macOS, the personal access token in the login keychain (service `jira-cli`). So run `jira ...` directly, with nothing to load first. `jira me` is the cheapest check that they work.
 
-1. Try the project's `.env` first.
-2. If it doesn't work (`jira me` fails, e.g. 401 from an expired PAT), use the `JIRA_URL` and `JIRA_TOKEN` fields of the 1Password secure note `Vault/item`, as `op://` references resolved by `op run`. If the note lacks those fields, `op run` fails with `does not have a field` and nothing runs.
+Environment variables override the saved values when set and non-empty: `JIRA_URL`, `JIRA_TOKEN`, optionally `JIRA_USER`/`JIRA_PASSWORD`, `JIRA_INSECURE` (can only turn insecure mode on) and `JIRA_CA_FILE`. A token from either source beats user/password. The CLI never reads dotenv files itself.
 
-Replace `jira me` at the end of the line with the real command. The check is one cheap read, and the real command runs exactly once:
-
-```bash
-cd /path/to/jira-cli && src=1p; (set -a; . ./.env; set +a; jira me >/dev/null 2>&1) && src=repo; [ "$src" = repo ] && { set -a; . ./.env; set +a; jira me; }; [ "$src" = 1p ] && JIRA_URL=op://Vault/item/JIRA_URL JIRA_TOKEN=op://Vault/item/JIRA_TOKEN op run -- jira me
-```
-
-Keep this exact `&&`/`;` shape: the env-guard hook rejects an `if/elif` form or an `echo` in a command that touches `.env`. For several commands in one call, use `... op run -- sh -c 'jira A; jira B'`. `op run` masks the secrets in the output. Never pass `--no-masking`, and never use `op read` or `op item get --reveal` on the note.
-
-Never print, echo or `Read` the `.env` file: it holds the PAT. If a command still fails with `no Jira URL configured` or a 401, neither source works; tell the user rather than running `jira login`.
+A failure with `no Jira URL configured`, `no credentials configured` or a 401 (`unauthorized (check token/credentials)`) means the saved token is missing, expired or revoked. Don't try to work around it, and don't run `jira login` yourself: it prompts for the token, and saving credentials is the user's call. Tell the user to open Jira Setup (in Applications) and paste a new token, or to run `jira login --url https://jira.example.com` in Terminal. Never ask for the token in the conversation. Afterwards `jira check` (read-only) shows what the token allows.
 
 ## Read commands (safe to run freely)
 
@@ -41,7 +30,7 @@ Never print, echo or `Read` the `.env` file: it holds the PAT. If a command stil
 | `jira tempo list [--from D] [--to D] [--user U] [--issue KEY]...` | Tempo worklogs (default: this week, you): ID, DATE, ISSUE, HOURS, ACCOUNT, COMMENT (newlines as ` ⏎ `, cut to 80 chars; `--json` gives them in full) |
 | `jira tempo day [--from D] [--to D] [--user U]` | Per day: TYPE (or holiday name), REQUIRED, LOGGED, REMAINING hours. Answers "which days still need booking" |
 | `jira tempo period [--user U] [--date D]` | Approval period containing D (default: current): status (`open`, `ready_to_submit`, `approved`, ...), worked/submitted/required hours, reviewer |
-| `jira tempo accounts KEY` | Accounts allowed on an issue; DEFAULT = the issue's own, LAST = last used by you on it |
+| `jira tempo accounts KEY [--user U]` | Accounts allowed on an issue; DEFAULT = the issue's own, LAST = last used on it by you (or by U) in the past 365 days |
 
 Default output is token-lean: tab-separated tables with no padding, `key: value` lines, dates trimmed to `YYYY-MM-DD`, and `issue view` fetches only the useful fields and strips wiki styling (panel, code, noformat, color and image parameters; titles and code language are kept). Prefer it. `--json` gives compact JSON (for `issue view` limited to the default fields) with noise pruned: `self`, avatar/icon URLs, nulls and empty values, plus per-object noise (user `key`/`emailAddress`/`timeZone`/`active`, status and priority ids, issuetype descriptions, the issue `id` next to `key`). Timestamps keep minute and offset (`2026-10-14T03:00+0200`), descriptions and comment bodies are wiki-compacted, and an empty list prints `[]`. It is still larger than the table, so use it only when you need exact field values. `--raw` gives JSON without pruning (largest). That is Jira's full body only for `me`, `serverinfo`, `issue create`, `project list` and `issue view` without `--fields`; other commands re-encode the CLI's own selection. All commands also accept `--insecure` and `--ca-file`.
 
@@ -77,7 +66,7 @@ Once part of a plan has been applied, change a comment with `tempo edit ID --com
 
 ## Jira Server specifics
 
-- Users are identified by username (`alice.example`), not accountId.
+- Users are identified by username (`first.last`), not accountId.
 - Descriptions and comments are plain wiki markup strings, not ADF.
 - Auth is a Personal Access Token sent as a Bearer header.
 - API errors print as `error: jira: HTTP <code>: <messages>` (exit 1); for HTML error pages the message is the page title or Jira's auth-denied reason, and a 401 adds `unauthorized (check token/credentials)`. A 200 that isn't JSON (proxy, captive portal, wrong `JIRA_URL`) reports `HTTP 200 but response is not JSON`.

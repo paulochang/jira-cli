@@ -1,0 +1,10 @@
+#!/bin/sh
+# Open Jira Setup for the logged-in user after a double-click install. Skipped
+# for command-line installs (`sudo installer`, MDM) and when nobody is logged
+# in. Always exits 0: a failing postinstall would mark the install as failed.
+[ -n "$COMMAND_LINE_INSTALL" ] && exit 0
+user=$(stat -f%Su /dev/console)
+if [ -n "$user" ] && [ "$user" != root ]; then
+	launchctl asuser "$(id -u "$user")" sudo -u "$user" open "/Applications/Jira Setup.app" || true
+fi
+exit 0

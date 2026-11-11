@@ -1,0 +1,311 @@
+// Jira Setup: paste a personal access token, check it, save it; add the jira-cli
+// plugin to Claude Code. All logic is in the jira CLI (`check --json`, then `login`)
+// and the claude CLI (`plugin ... --json`); this only shows the result.
+import SwiftUI
+
+let jira = "/usr/local/bin/jira"
+/// The plugin's directory marketplace, installed by the .pkg (scripts/package-macos.sh).
+let pluginMarketplaceDir = "/usr/local/share/jira-cli/claude-plugin"
+let pluginID = "jira-cli@jira-cli-marketplace" // marketplace name: PLUGIN_MARKETPLACE in the script
+let server = "https://jira.example.com"
+let tokensPage = URL(string: server + "/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens")!
+
+@main struct JiraSetup: App {
+    @NSApplicationDelegateAdaptor(QuitOnClose.self) var delegate
+    var body: some Scene {
+        Window("Jira Setup", id: "setup") { Setup().frame(width: 520, height: 700) }
+            .windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
+    }
+}
+
+class QuitOnClose: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { true }
+}
+
+/// The output of `jira check --json`.
+struct Check: Decodable {
+    struct Capability: Decodable, Hashable { let name, commands: String; let allowed: Bool }
+    let user, displayName: String
+    let capabilities: [Capability]
+    let tempoError: String?
+}
+
+struct Setup: View {
+    @State private var token = ""
+    @State private var check: Check?
+    @State private var message: (ok: Bool, text: String)?
+    @State private var busy = false
+
+    var body: some View {
+        Form {
+            Section {
+                HStack(spacing: 14) {
+                    Image(systemName: "key.horizontal.fill")
+                        .font(.system(size: 26, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 52, height: 52)
+                        .background(.blue.gradient, in: .rect(cornerRadius: 12))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Jira Setup").font(.title2.bold())
+                        Text("Connects the jira command to \(URL(string: server)!.host()!)")
+                            .foregroundStyle(.secondary)
+                    }
+                }.padding(.vertical, 4)
+            }
+            Section {
+                SecureField("Personal access token", text: $token, prompt: Text("Paste your token"))
+                    .onSubmit(verify)
+                HStack {
+                    Link("Create a token in Jira", destination: tokensPage).font(.callout)
+                    Spacer()
+                    if busy { ProgressView().controlSize(.small) }
+                    Button(token.isEmpty ? "Verify" : "Save & Verify", action: verify)
+                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy)
+                }
+            } footer: {
+                if let m = message {
+                    Label(m.text, systemImage: m.ok ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(m.ok ? .green : .red).textSelection(.enabled)
+                }
+            }
+            if let c = check {
+                Section("Signed in") {
+                    LabeledContent(c.displayName, value: c.user)
+                }
+            }
+            ClaudePlugin()
+            if let c = check {
+                capabilities("Jira", c.capabilities.filter { !$0.name.hasPrefix(tempo) })
+                capabilities("Tempo", c.capabilities.filter { $0.name.hasPrefix(tempo) },
+                             footer: c.tempoError ?? "Tempo also checks the period and account when you log time.")
+            }
+        }
+        .formStyle(.grouped)
+        .animation(.default, value: check?.user)
+        .task { if let c = try? await runCheck([]) { check = c } } // show the saved token's status, if any
+    }
+
+    let tempo = "Tempo: "
+
+    func capabilities(_ title: String, _ caps: [Check.Capability], footer: String? = nil) -> some View {
+        Section {
+            ForEach(caps, id: \.self) { cap in
+                let name = cap.name.replacingOccurrences(of: tempo, with: "")
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name.prefix(1).uppercased() + name.dropFirst())
+                        Text(cap.commands).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: cap.allowed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(cap.allowed ? .green : .red)
+                }
+            }
+        } header: {
+            Text(title)
+        } footer: {
+            if let footer { Text(footer) }
+        }
+    }
+
+    func verify() {
+        let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                // Check a new token before saving it, so a typo never replaces a working one.
+                check = try await runCheck(t.isEmpty ? [] : ["--url", server, "--token-stdin"], t)
+                if !t.isEmpty {
+                    let r = await run(jira, ["login", "--url", server, "--token-stdin"], t)
+                    guard r.ok else { throw Failure(r.err) }
+                    token = ""
+                    message = (true, "Token saved in your Keychain.")
+                } else {
+                    message = (true, "The saved token works.")
+                }
+            } catch {
+                check = nil
+                message = (false, "\(error)")
+            }
+        }
+    }
+}
+
+struct Failure: Error, CustomStringConvertible {
+    let description: String
+    init(_ stderr: String) {
+        description = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "error: ", with: "")
+    }
+}
+
+func runCheck(_ args: [String], _ input: String = "") async throws -> Check {
+    let r = await run(jira, ["check", "--json"] + args, input)
+    guard r.ok else { throw Failure(r.err) }
+    return try JSONDecoder().decode(Check.self, from: Data(r.out.utf8))
+}
+
+/// The Claude Code section: installs or updates the jira-cli plugin for this user.
+/// Plugins are user settings in ~/.claude, shared by the claude CLI and the Code tab
+/// of the Claude desktop app, so one install serves both.
+struct ClaudePlugin: View {
+    enum Status { case looking, noClaude, noPayload, ready(claude: String, installed: String?) }
+    @State private var state = Status.looking
+    @State private var message: (ok: Bool, text: String)?
+    @State private var busy = false
+    let bundled = bundledPluginVersion()
+    let skillCopy = NSHomeDirectory() + "/.claude/skills/jira-cli"
+
+    var body: some View {
+        Section {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("jira-cli plugin")
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                if case let .ready(claude, installed) = state, installed != bundled {
+                    Button(installed == nil ? "Install" : "Update") { install(claude, update: installed != nil) }
+                        .disabled(busy)
+                }
+            }
+        } header: {
+            Text("Claude Code")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if let m = message {
+                    Label(m.text, systemImage: m.ok ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(m.ok ? .green : .red).textSelection(.enabled)
+                }
+                if case .ready = state, FileManager.default.fileExists(atPath: skillCopy) {
+                    Text("\(skillCopy) also exists, so Claude would load the jira-cli skill twice. Remove that copy once the plugin is installed.")
+                }
+            }
+        }
+        .task { await refresh() }
+    }
+
+    var status: String {
+        switch state {
+        case .looking: "Looking for Claude Code…"
+        case .noClaude: "Claude Code not found. Install it (or the Claude desktop app), then reopen Jira Setup."
+        case .noPayload: "Not part of this installation: \(pluginMarketplaceDir) is missing."
+        case let .ready(_, installed?) where installed == bundled: "Installed (\(installed)). Teaches Claude the jira commands."
+        case let .ready(_, installed?): "Version \(installed) installed, \(bundled ?? "?") available."
+        case .ready: "Teaches Claude the jira commands, in the terminal and in the Claude app's Code tab."
+        }
+    }
+
+    func refresh() async {
+        guard bundled != nil else { state = .noPayload; return }
+        guard let claude = await findClaude() else { state = .noClaude; return }
+        let r = await run(claude, ["plugin", "list", "--json"], env: claudeEnv(claude))
+        struct Installed: Decodable { let id: String; let version: String? }
+        let list = (try? JSONDecoder().decode([Installed].self, from: Data(r.out.utf8))) ?? []
+        state = .ready(claude: claude, installed: list.first { $0.id == pluginID }.map { $0.version ?? "?" })
+    }
+
+    func install(_ claude: String, update: Bool) {
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                // Both are idempotent: add reports a known marketplace as ok, update an up-to-date plugin.
+                try await step(claude, ["plugin", "marketplace", "add", pluginMarketplaceDir, "--json"])
+                try await step(claude, ["plugin", update ? "update" : "install", pluginID, "--scope", "user", "--json"])
+                message = (true, "Done. Start a new Claude Code session (in the terminal or the Claude app) to load it.")
+            } catch {
+                message = (false, "\(error)")
+            }
+            await refresh()
+        }
+    }
+
+    /// Runs one `claude plugin ... --json` command; its last stdout line is {"outcome", "message"}.
+    func step(_ claude: String, _ args: [String]) async throws {
+        let r = await run(claude, args, env: claudeEnv(claude))
+        struct Result: Decodable { let outcome: String; let message: String? }
+        let last = r.out.split(separator: "\n").last.map(String.init) ?? ""
+        let res = try? JSONDecoder().decode(Result.self, from: Data(last.utf8))
+        guard r.ok, res?.outcome == "ok" else { throw Failure(res?.message ?? (r.err.isEmpty ? r.out : r.err)) }
+    }
+}
+
+/// The plugin version shipped in this .pkg, from its marketplace manifest.
+func bundledPluginVersion() -> String? {
+    struct Manifest: Decodable { struct Plugin: Decodable { let name: String; let version: String? }; let plugins: [Plugin] }
+    let url = URL(fileURLWithPath: pluginMarketplaceDir).appending(path: ".claude-plugin/marketplace.json")
+    guard let data = try? Data(contentsOf: url), let m = try? JSONDecoder().decode(Manifest.self, from: data) else { return nil }
+    return m.plugins.first { $0.name == "jira-cli" }?.version
+}
+
+/// The claude CLI: the usual install locations, then the copy bundled with the Claude
+/// desktop app (newest version), then the interactive login shell's PATH (nvm and the
+/// like). An app gets launchd's bare PATH, so `claude` alone wouldn't be found.
+func findClaude() async -> String? {
+    let fm = FileManager.default, home = NSHomeDirectory()
+    let known = ["\(home)/.local/bin/claude", "\(home)/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+    if let c = known.first(where: { fm.isExecutableFile(atPath: $0) }) { return c }
+    // ~/Library/Application Support/Claude/claude-code/<version>/<hash>/claude.app/Contents/MacOS/claude
+    let root = "\(home)/Library/Application Support/Claude/claude-code"
+    let versions = ((try? fm.contentsOfDirectory(atPath: root)) ?? [])
+        .sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+    for v in versions {
+        for h in (try? fm.contentsOfDirectory(atPath: "\(root)/\(v)")) ?? [] {
+            let c = "\(root)/\(v)/\(h)/claude.app/Contents/MacOS/claude"
+            if fm.isExecutableFile(atPath: c) { return c }
+        }
+    }
+    return await shellLookup("claude")
+}
+
+/// `command -v NAME` in the user's interactive login shell. The answer goes through a
+/// temp file, not a pipe: a background process started by the shell's rc files would
+/// keep a pipe open, and reading it would never end. Gives up after 10 seconds.
+func shellLookup(_ name: String) async -> String? {
+    await Task.detached {
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "jira-setup-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
+        p.arguments = ["-ilc", "command -v \"$0\" >\"$1\"", name, tmp.path(percentEncoded: false)]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let deadline = Date.now.addingTimeInterval(10)
+        while p.isRunning && Date.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        if p.isRunning { p.terminate(); return nil }
+        let out = (try? String(contentsOf: tmp, encoding: .utf8)) ?? ""
+        let c = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return c.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: c) ? c : nil
+    }.value
+}
+
+/// claude's directory first on PATH: an npm install is a `#!/usr/bin/env node` script.
+func claudeEnv(_ claude: String) -> [String: String] {
+    var env = ProcessInfo.processInfo.environment
+    let dir = URL(fileURLWithPath: claude).resolvingSymlinksInPath().deletingLastPathComponent().path(percentEncoded: false)
+    env["PATH"] = [dir, "/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
+    return env
+}
+
+/// Runs a program off the main thread with input on stdin (the token never goes into argv).
+func run(_ exe: String, _ args: [String], _ input: String = "", env: [String: String]? = nil)
+    async -> (ok: Bool, out: String, err: String) {
+    await Task.detached {
+        let p = Process(), inp = Pipe(), out = Pipe(), err = Pipe()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = args
+        if let env { p.environment = env }
+        (p.standardInput, p.standardOutput, p.standardError) = (inp, out, err)
+        do { try p.run() } catch { return (false, "", "Can't run \(exe): \(error.localizedDescription)") }
+        inp.fileHandleForWriting.write(Data(input.utf8))
+        try? inp.fileHandleForWriting.close()
+        let o = out.fileHandleForReading.readDataToEndOfFile() // both outputs are small,
+        let e = err.fileHandleForReading.readDataToEndOfFile() // so reading in turn can't block
+        p.waitUntilExit()
+        return (p.terminationStatus == 0, String(decoding: o, as: UTF8.self), String(decoding: e, as: UTF8.self))
+    }.value
+}
