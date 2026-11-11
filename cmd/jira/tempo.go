@@ -374,7 +374,7 @@ func tempoAccounts(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := needArgs(o.pos, 1, "tempo accounts KEY"); err != nil {
+	if err := needArgs(o.pos, 1, "tempo accounts KEY [--user U]"); err != nil {
 		return err
 	}
 	cl, err := o.c.client()

@@ -31,7 +31,7 @@ func tempoLog(args []string) error {
 	fs.StringVar(&comment, "comment", "", "worklog comment")
 	fs.StringVar(&account, "account", "", "account key (default: last used on the issue, then the issue's own)")
 	fs.StringVar(&start, "start", "", "start time HH:MM (default 09:00)")
-	fs.StringVar(&billArg, "billable", "", "billable hours; 0 is non-billable (default: not sent, so Tempo applies the account's rule)")
+	fs.StringVar(&billArg, "billable", "", "billable hours; 0 is non-billable (default: not sent, and Tempo sets it to the hours)")
 	fs.StringVar(&planFile, "plan", "", "plan file (JSON), or - for stdin")
 	fs.BoolVar(&force, "force", false, "allow non-working days and approved/submitted periods")
 	fs.BoolVar(&apply, "apply", false, "write the worklogs (default: dry run)")
