@@ -22,6 +22,7 @@ func cmdLogin(args []string) error {
 	token := fs.String("token", "", "personal access token")
 	user := fs.String("user", "", "username (basic auth)")
 	pass := fs.String("password", "", "password (basic auth)")
+	tokenStdin := fs.Bool("token-stdin", false, "read the token from stdin (keeps it out of argv)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -36,16 +37,25 @@ func cmdLogin(args []string) error {
 	if *token != "" && (*user != "" || *pass != "") {
 		return usageError("login: --token cannot be combined with --user/--password")
 	}
+	if *tokenStdin {
+		if *token != "" || *user != "" || *pass != "" {
+			return usageError("login: --token-stdin cannot be combined with --token/--user/--password")
+		}
+		if *token, err = readTokenStdin(); err != nil {
+			return err
+		}
+	}
 	cfg, err := config.LoadFile()
 	if err != nil {
 		return err
 	}
 	in := bufio.NewReader(os.Stdin)
+	oldURL, oldInKeychain := cfg.URL, cfg.TokenInKeychain
 	if *url != "" {
 		// Credentials saved for another server must never be sent to this one.
 		// The same goes for TLS settings made for the old server, unless passed again.
 		if cfg.URL != "" && !config.SameServer(cfg.URL, *url) {
-			cfg.Token, cfg.Username, cfg.Password = "", "", ""
+			cfg.Token, cfg.Username, cfg.Password, cfg.TokenInKeychain = "", "", "", false
 			if !set["insecure"] {
 				cfg.Insecure = false
 			}
@@ -61,10 +71,10 @@ func cmdLogin(args []string) error {
 	// A token always wins over user/password, so supplying one kind of
 	// credential replaces the other instead of leaving it shadowed.
 	if *token != "" {
-		cfg.Token, cfg.Username, cfg.Password = *token, "", ""
+		cfg.Token, cfg.Username, cfg.Password, cfg.TokenInKeychain = *token, "", "", false
 	}
 	if *user != "" || *pass != "" {
-		cfg.Token = ""
+		cfg.Token, cfg.TokenInKeychain = "", false
 		if *user != "" {
 			// A saved password belongs to the saved user only.
 			if *user != cfg.Username && *pass == "" {
@@ -98,8 +108,12 @@ func cmdLogin(args []string) error {
 			return err
 		}
 	}
+	// A marker whose keychain item is gone (deleted by hand) must not stop the prompt.
+	if cfg.TokenInKeychain && !keychainHas(cfg.URL) {
+		cfg.TokenInKeychain = false
+	}
 	// Only prompt for a token when no other credentials were supplied.
-	if cfg.Token == "" && cfg.Username == "" {
+	if cfg.Token == "" && cfg.Username == "" && !cfg.TokenInKeychain {
 		if cfg.Token, err = promptLine(in, "Personal access token", true); err != nil {
 			return err
 		}
@@ -114,15 +128,64 @@ func cmdLogin(args []string) error {
 		}
 	}
 	cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
-	if cfg.URL == "" || (cfg.Token == "" && (cfg.Username == "" || cfg.Password == "")) {
+	if cfg.URL == "" || (cfg.Token == "" && !cfg.TokenInKeychain && (cfg.Username == "" || cfg.Password == "")) {
 		return errors.New("url and token (or user/password) are required")
+	}
+	where := storeToken(cfg)
+	// Drop a keychain token the new settings no longer use (another server, or
+	// user/password instead of a token).
+	if oldInKeychain && config.Keychain != nil &&
+		(!cfg.TokenInKeychain || config.Origin(oldURL) != config.Origin(cfg.URL)) {
+		config.Keychain.Delete(config.Origin(oldURL))
 	}
 	p, err := config.Save(cfg)
 	if err != nil {
 		return err
 	}
-	fmt.Println("saved", p)
+	fmt.Println("saved", p+where)
 	return nil
+}
+
+// storeToken moves a token from cfg into the keychain when there is one, so
+// the file keeps only the marker. If the keychain fails, the token stays in
+// the 0600 file, with a warning. It returns a note for the "saved" line.
+func storeToken(cfg *config.Config) string {
+	if cfg.Token == "" {
+		if cfg.TokenInKeychain {
+			return " (token in the keychain)"
+		}
+		return ""
+	}
+	if config.Keychain == nil {
+		return ""
+	}
+	if err := config.Keychain.Set(config.Origin(cfg.URL), cfg.Token); err != nil {
+		fmt.Fprintf(stderr, "warning: %v; the token is saved in the config file instead\n", err)
+		return ""
+	}
+	cfg.Token, cfg.TokenInKeychain = "", true
+	return " (token in the keychain)"
+}
+
+func keychainHas(url string) bool {
+	if config.Keychain == nil {
+		return false
+	}
+	_, err := config.Keychain.Get(config.Origin(url))
+	return err == nil
+}
+
+// readTokenStdin reads a token from all of stdin, trimmed; empty is a usage error.
+func readTokenStdin() (string, error) {
+	b, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		return "", fmt.Errorf("reading token from stdin: %w", err)
+	}
+	t := strings.TrimSpace(string(b))
+	if t == "" {
+		return "", usageError("--token-stdin: stdin is empty")
+	}
+	return t, nil
 }
 
 // promptLine reads one line from in after printing label to stderr, minus its

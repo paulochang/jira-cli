@@ -18,7 +18,7 @@ const usage = `jira - Jira Server CLI
 Usage: jira <command> [flags]
 
 Commands:
-  login [--url U] [--token T | --user N --password P]   save connection settings
+  login [--url U] [--token T | --token-stdin | --user N --password P]   save connection settings (macOS: token in the keychain)
   me                            show the current user
   serverinfo                    show server information
   version                       show the CLI version and commit

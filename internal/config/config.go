@@ -17,6 +17,9 @@ type Config struct {
 	Password string `json:"password,omitempty"`
 	Insecure bool   `json:"insecure,omitempty"`
 	CAFile   string `json:"ca_file,omitempty"`
+	// TokenInKeychain records that login stored the token in Keychain (for
+	// this URL's origin) instead of in the file.
+	TokenInKeychain bool `json:"token_in_keychain,omitempty"`
 }
 
 func Path() (string, error) {
@@ -92,6 +95,16 @@ func Load() (*Config, error) {
 		c.Insecure = true
 	}
 	c.URL = strings.TrimRight(c.URL, "/")
+	// The keychain is only consulted when login put the token there and no
+	// token came from elsewhere. It is looked up by the effective URL, so a
+	// JIRA_URL for another server finds nothing rather than this server's token.
+	if c.Token == "" && c.TokenInKeychain && Keychain != nil {
+		t, err := Keychain.Get(Origin(c.URL))
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		c.Token = t
+	}
 	return c, nil
 }
 

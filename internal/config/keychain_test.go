@@ -1,0 +1,107 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+type memKeychain map[string]string
+
+func (m memKeychain) Get(s string) (string, error) {
+	if t, ok := m[s]; ok {
+		return t, nil
+	}
+	return "", ErrNotFound
+}
+func (m memKeychain) Set(s, t string) error { m[s] = t; return nil }
+func (m memKeychain) Delete(s string) error { delete(m, s); return nil }
+
+func loadWith(t *testing.T, file string, kc KeychainStore, env map[string]string) *Config {
+	t.Helper()
+	for _, k := range []string{"JIRA_URL", "JIRA_TOKEN", "JIRA_USER", "JIRA_PASSWORD", "JIRA_CA_FILE", "JIRA_INSECURE"} {
+		t.Setenv(k, env[k])
+	}
+	p := filepath.Join(t.TempDir(), "config.json")
+	os.WriteFile(p, []byte(file), 0o600)
+	t.Setenv("JIRA_CONFIG", p)
+	Keychain = kc
+	t.Cleanup(func() { Keychain = nil })
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestLoadReadsKeychainToken(t *testing.T) {
+	kc := memKeychain{"https://j.example.com": "kc-pat"}
+	marked := `{"url":"https://J.example.com/","token_in_keychain":true}`
+	if c := loadWith(t, marked, kc, nil); c.Token != "kc-pat" {
+		t.Errorf("marked: token = %q", c.Token)
+	}
+	if c := loadWith(t, `{"url":"https://j.example.com"}`, kc, nil); c.Token != "" {
+		t.Errorf("no marker: token = %q", c.Token)
+	}
+	if c := loadWith(t, marked, kc, map[string]string{"JIRA_TOKEN": "env"}); c.Token != "env" {
+		t.Errorf("env token: token = %q", c.Token)
+	}
+	// A JIRA_URL for another server must not get this server's token.
+	if c := loadWith(t, marked, kc, map[string]string{"JIRA_URL": "https://other.example.com"}); c.Token != "" {
+		t.Errorf("other server: token = %q", c.Token)
+	}
+}
+
+// fakeSecurity writes a stand-in for /usr/bin/security that records its argv
+// and stdin, and answers find-generic-password with $FIND_OUT/$FIND_EXIT.
+func fakeSecurity(t *testing.T, findOut string, findExit int) (Security, string) {
+	t.Helper()
+	dir := t.TempDir()
+	script := filepath.Join(dir, "security")
+	os.WriteFile(script, []byte(`#!/bin/sh
+echo "$*" >> "`+dir+`/argv"
+if [ "$1" = "-i" ]; then cat >> "`+dir+`/stdin"; exit 0; fi
+if [ "$1" = "find-generic-password" ]; then printf '%s\n' '`+findOut+`'; exit `+strconv.Itoa(findExit)+`; fi
+exit 0
+`), 0o700)
+	return Security{Path: script}, dir
+}
+
+func TestSecuritySetPassesTokenOnStdin(t *testing.T) {
+	s, dir := fakeSecurity(t, `SE"KR\IT`, 0)
+	if err := s.Set("https://j.example.com", `SE"KR\IT`); err != nil {
+		t.Fatal(err)
+	}
+	argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
+	stdin, _ := os.ReadFile(filepath.Join(dir, "stdin"))
+	if strings.Contains(string(argv), "KR") {
+		t.Errorf("token in argv: %q", argv)
+	}
+	if want := `add-generic-password -U -s jira-cli -a "https://j.example.com" -l "jira-cli token" -w "SE\"KR\\IT"` + "\n"; string(stdin) != want {
+		t.Errorf("stdin = %q, want %q", stdin, want)
+	}
+}
+
+func TestSecuritySetDetectsSilentFailure(t *testing.T) {
+	s, _ := fakeSecurity(t, "", 44) // -i "succeeded", but nothing was stored
+	if err := s.Set("https://j.example.com", "pat"); err == nil {
+		t.Fatal("want an error")
+	}
+	if err := s.Set("https://j.example.com", "a\nb"); err == nil {
+		t.Fatal("line break: want an error")
+	}
+}
+
+func TestSecurityGetNotFound(t *testing.T) {
+	s, _ := fakeSecurity(t, "", 44)
+	if _, err := s.Get("https://j.example.com"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+	s, _ = fakeSecurity(t, "pat", 0)
+	if got, err := s.Get("https://j.example.com"); err != nil || got != "pat" {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
