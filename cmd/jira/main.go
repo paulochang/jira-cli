@@ -19,6 +19,7 @@ Usage: jira <command> [flags]
 
 Commands:
   login [--url U] [--token T | --token-stdin | --user N --password P]   save connection settings (macOS: token in the keychain)
+  check [--project KEY] [--url U] [--token-stdin]   verify the credentials and list what they allow
   me                            show the current user
   serverinfo                    show server information
   version                       show the CLI version and commit
@@ -136,6 +137,11 @@ func (c *common) client() (*client.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return c.clientFor(cfg)
+}
+
+// clientFor builds a client from cfg plus the --insecure/--ca-file flags.
+func (c *common) clientFor(cfg *config.Config) (*client.Client, error) {
 	if c.insecure {
 		cfg.Insecure = true
 	}
@@ -189,6 +195,8 @@ func run(args []string) error {
 		return cmdVersion(rest)
 	case "login":
 		return cmdLogin(rest)
+	case "check":
+		return cmdCheck(rest)
 	case "me":
 		return simple("me", rest, (*client.Client).Myself, func(m map[string]any) {
 			kv(m, "name", "displayName", "emailAddress")

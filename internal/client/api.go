@@ -39,6 +39,28 @@ func (c *Client) ServerInfo() (map[string]any, error) {
 	return out, c.Do("GET", "/rest/api/2/serverInfo", nil, nil, &out)
 }
 
+// MyPermissions reports which of perms the current user holds, in project
+// (a key) or, with project empty, without a project context.
+func (c *Client) MyPermissions(project string, perms []string) (map[string]bool, error) {
+	q := url.Values{"permissions": {strings.Join(perms, ",")}}
+	if project != "" {
+		q.Set("projectKey", project)
+	}
+	var out struct {
+		Permissions map[string]struct {
+			HavePermission bool `json:"havePermission"`
+		} `json:"permissions"`
+	}
+	if err := c.Do("GET", "/rest/api/2/mypermissions", q, nil, &out); err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for k, p := range out.Permissions {
+		have[k] = p.HavePermission
+	}
+	return have, nil
+}
+
 // Search runs JQL via POST /rest/api/2/search, paginating until limit issues
 // are collected (limit <= 0 means all).
 func (c *Client) Search(jql string, fields []string, limit int) (*SearchResult, error) {
