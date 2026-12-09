@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/paulochang/jira-cli/internal/client"
 )
 
 // noisyKeys are response keys that carry no information for a reader
@@ -468,4 +470,95 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// mentionRe matches a Jira Cloud wiki mention, [~accountid:712020:abc-...].
+var mentionRe = regexp.MustCompile(`\[~accountid:([^\]\s]+)\]`)
+
+// splitCode splits wiki text into pieces with the outside text at even
+// indexes and {code}/{noformat} blocks (tags included) at odd ones; an
+// unclosed block runs to the end, as in compactWiki.
+func splitCode(s string) []string {
+	var parts []string
+	for {
+		loc := codeRe.FindStringSubmatchIndex(s)
+		if loc == nil {
+			return append(parts, s)
+		}
+		parts = append(parts, s[:loc[0]])
+		name := s[loc[2]:loc[3]]
+		rest := s[loc[1]:]
+		end := strings.Index(rest, "{"+name+"}")
+		if end < 0 {
+			return append(parts, s[loc[0]:])
+		}
+		end += len(name) + 2
+		parts = append(parts, s[loc[0]:loc[1]+end])
+		s = rest[end:]
+	}
+}
+
+// walkWiki calls fn on every string under a description or body key, at any
+// depth, and stores its result back (maps and slices are changed in place).
+func walkWiki(v any, parent string, fn func(string) string) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			if str, ok := x.(string); ok && (k == "description" || k == "body") {
+				t[k] = fn(str)
+				continue
+			}
+			walkWiki(x, k, fn)
+		}
+	case []any:
+		for _, x := range t {
+			walkWiki(x, parent, fn)
+		}
+	}
+}
+
+// expandMentions rewrites [~accountid:ID] in the description and body strings
+// of v as @displayName, with one bulk lookup for all distinct ids. It never
+// fails: ids that don't resolve, or a failed lookup, leave the markup as is.
+// Text inside {code} and {noformat} blocks is not touched.
+func expandMentions(cl *client.Client, v any) {
+	var ids []string
+	seen := map[string]bool{}
+	walkWiki(v, "", func(s string) string {
+		parts := splitCode(s)
+		for i := 0; i < len(parts); i += 2 {
+			for _, m := range mentionRe.FindAllStringSubmatch(parts[i], -1) {
+				if !seen[m[1]] {
+					seen[m[1]] = true
+					ids = append(ids, m[1])
+				}
+			}
+		}
+		return s
+	})
+	if len(ids) == 0 {
+		return
+	}
+	users, _ := cl.UsersBulk(ids) // partial results are still useful
+	names := map[string]string{}
+	for _, u := range users {
+		if id, n := str(u, "accountId"), str(u, "displayName"); id != "" && n != "" {
+			names[id] = n
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	walkWiki(v, "", func(s string) string {
+		parts := splitCode(s)
+		for i := 0; i < len(parts); i += 2 {
+			parts[i] = mentionRe.ReplaceAllStringFunc(parts[i], func(m string) string {
+				if n, ok := names[mentionRe.FindStringSubmatch(m)[1]]; ok {
+					return "@" + n
+				}
+				return m
+			})
+		}
+		return strings.Join(parts, "")
+	})
 }

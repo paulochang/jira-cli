@@ -77,6 +77,13 @@ func issueList(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !c.raw { // --raw keeps the markup untouched
+		all := make([]any, len(res.Issues))
+		for i, is := range res.Issues {
+			all[i] = is.Fields
+		}
+		expandMentions(cl, all) // one lookup for the whole list
+	}
 	if c.json {
 		return c.printJSON(res)
 	}
@@ -142,6 +149,9 @@ func issueView(args []string) error {
 	m, err := cl.GetIssueFields(pos[0], fields)
 	if err != nil {
 		return err
+	}
+	if !c.raw {
+		expandMentions(cl, m)
 	}
 	if c.json {
 		return c.printJSON(m)

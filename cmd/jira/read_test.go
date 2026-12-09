@@ -302,3 +302,119 @@ func TestIssueViewFieldsRendersCommentAuthorsAsDisplayNames(t *testing.T) {
 		t.Errorf("stdout:\n%s", out)
 	}
 }
+
+const (
+	mentionA = "712020:aaaa-1111"
+	mentionB = "712020:bbbb-2222"
+)
+
+// mentionServer serves one issue whose description and comment mention users,
+// and /user/bulk with the given status and body.
+func mentionServer(bulkStatus int, bulk string, issue map[string]any) func(c call, w http.ResponseWriter) {
+	return func(c call, w http.ResponseWriter) {
+		switch c.Path {
+		case "/rest/api/2/user/bulk":
+			w.WriteHeader(bulkStatus)
+			w.Write([]byte(bulk))
+		case "/rest/api/2/search/jql":
+			json.NewEncoder(w).Encode(map[string]any{"isLast": true, "issues": []any{issue}})
+		default:
+			json.NewEncoder(w).Encode(issue)
+		}
+	}
+}
+
+func mentionIssue() map[string]any {
+	return map[string]any{"key": "K-1", "fields": map[string]any{
+		"summary":     "S",
+		"description": "Ping [~accountid:" + mentionA + "] and [~accountid:" + mentionB + "], again [~accountid:" + mentionA + "]\n{code}\n[~accountid:" + mentionA + "]\n{code}",
+		"comment": map[string]any{"comments": []any{map[string]any{
+			"author": map[string]any{"accountId": "557058:z", "displayName": "Zed"},
+			"body":   "thanks [~accountid:" + mentionA + "]", "created": "2026-10-14T10:00:00.000+0200"}}},
+	}}
+}
+
+const bulkAB = `{"isLast":true,"values":[{"accountId":"` + mentionA + `","displayName":"Ann A"},{"accountId":"` + mentionB + `","displayName":"Bob B"}]}`
+
+func bulkCalls(calls []call) (n int, q url.Values) {
+	for _, c := range calls {
+		if c.Path == "/rest/api/2/user/bulk" {
+			n++
+			q, _ = url.ParseQuery(c.RawQuery)
+		}
+	}
+	return
+}
+
+func TestIssueViewExpandsMentionsWithOneBulkRequest(t *testing.T) {
+	out, calls, err := runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "view", "K-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Ping @Ann A and @Bob B, again @Ann A\n{code}\n[~accountid:"+mentionA+"]\n{code}") {
+		t.Errorf("stdout:\n%s", out)
+	}
+	if n, q := bulkCalls(calls); n != 1 || len(q["accountId"]) != 2 { // distinct ids only
+		t.Errorf("bulk requests %d, ids %v", n, q["accountId"])
+	}
+	out, calls, err = runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "view", "K-1", "--fields", "comment")
+	if err != nil || !strings.Contains(out, "Zed 2026-10-14: thanks @Ann A") {
+		t.Errorf("fields view: %q err %v", out, err)
+	}
+	if n, _ := bulkCalls(calls); n != 1 {
+		t.Errorf("bulk requests %d", n)
+	}
+}
+
+func TestIssueListCellsExpandMentions(t *testing.T) {
+	out, calls, err := runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "list", "--jql", "x", "--fields", "comment")
+	if err != nil || !strings.Contains(out, "K-1\tZed 2026-10-14: thanks @Ann A") {
+		t.Fatalf("out %q err %v", out, err)
+	}
+	if n, _ := bulkCalls(calls); n != 1 {
+		t.Errorf("bulk requests %d", n)
+	}
+}
+
+func TestMentionsUnresolvedAndBulkErrorsAreTolerated(t *testing.T) {
+	partial := `{"isLast":true,"values":[{"accountId":"` + mentionA + `","displayName":"Ann A"}]}`
+	out, _, err := runCLI(t, mentionServer(200, partial, mentionIssue()), "issue", "view", "K-1")
+	if err != nil || !strings.Contains(out, "@Ann A and [~accountid:"+mentionB+"]") {
+		t.Errorf("partial: %q err %v", out, err)
+	}
+	for _, st := range []int{403, 404, 500} {
+		out, _, err = runCLI(t, mentionServer(st, `{"errorMessages":["no"]}`, mentionIssue()), "issue", "view", "K-1")
+		if err != nil || !strings.Contains(out, "[~accountid:"+mentionA+"]") {
+			t.Errorf("bulk %d: %q err %v", st, out, err)
+		}
+	}
+}
+
+func TestNoBulkRequestWithoutMentions(t *testing.T) {
+	_, calls, err := runCLI(t, mentionServer(200, bulkAB, map[string]any{"key": "K-1", "fields": map[string]any{"summary": "S", "description": "plain"}}), "issue", "view", "K-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := bulkCalls(calls); n != 0 {
+		t.Errorf("bulk requests %d", n)
+	}
+	// a mention only inside a code block needs no lookup either
+	_, calls, _ = runCLI(t, mentionServer(200, bulkAB, map[string]any{"key": "K-1", "fields": map[string]any{"description": "{code}[~accountid:x:y]{code}"}}), "issue", "view", "K-1")
+	if n, _ := bulkCalls(calls); n != 0 {
+		t.Errorf("code-only mention: bulk requests %d", n)
+	}
+}
+
+func TestMentionsInJSONButNotRaw(t *testing.T) {
+	out, _, err := runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "view", "K-1", "--json")
+	if err != nil || !strings.Contains(out, "@Ann A and @Bob B") || !strings.Contains(out, `thanks @Ann A`) {
+		t.Errorf("json: %q err %v", out, err)
+	}
+	out, calls, err := runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "view", "K-1", "--raw")
+	if err != nil || !strings.Contains(out, "[~accountid:"+mentionA+"]") || strings.Contains(out, "@Ann") {
+		t.Errorf("raw: %q err %v", out, err)
+	}
+	if n, _ := bulkCalls(calls); n != 0 {
+		t.Errorf("--raw made %d bulk requests", n)
+	}
+}

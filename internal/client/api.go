@@ -291,6 +291,33 @@ func (c *Client) Attach(key, filename string, r io.Reader, size int64) error {
 	return c.Upload("/rest/api/2/issue/"+url.PathEscape(key)+"/attachments", filename, r, size)
 }
 
+// UsersBulk looks up users by accountId through /user/bulk, 200 ids per
+// request (the maximum), following the endpoint's own paging. Unknown ids are
+// simply absent from the result.
+func (c *Client) UsersBulk(ids []string) ([]map[string]any, error) {
+	const chunk = 200
+	var out []map[string]any
+	for i := 0; i < len(ids); i += chunk {
+		part := ids[i:min(i+chunk, len(ids))]
+		for start := 0; ; {
+			q := url.Values{"accountId": part, "maxResults": {strconv.Itoa(chunk)}, "startAt": {strconv.Itoa(start)}}
+			var r struct {
+				Values []map[string]any `json:"values"`
+				IsLast bool             `json:"isLast"`
+			}
+			if err := c.Do("GET", "/rest/api/2/user/bulk", q, nil, &r); err != nil {
+				return out, err
+			}
+			out = append(out, r.Values...)
+			start += len(r.Values)
+			if r.IsLast || len(r.Values) == 0 {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 // UserByAccountID fetches one user by Atlassian accountId.
 func (c *Client) UserByAccountID(accountID string) (map[string]any, error) {
 	var out map[string]any

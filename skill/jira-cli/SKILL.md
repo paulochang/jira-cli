@@ -72,7 +72,7 @@ Once part of a plan has been applied, change a comment with `tempo edit ID --com
 ## Jira Cloud specifics
 
 - Users are identified by accountId and shown as displayName; the account is the Tempo worker too.
-- Descriptions and comments are plain wiki markup strings (REST v2), not ADF. Mentions are written `[~accountid:ID]`.
+- Descriptions and comments are plain wiki markup strings (REST v2), not ADF. Mentions are written `[~accountid:ID]` in the markup (`--raw`); other output shows them as `@Display Name`, and an id that can't be resolved stays as `[~accountid:ID]`.
 - Auth is Basic `email:token` for Jira and a Bearer Tempo token for Tempo; the two never cross hosts.
 - Tempo's account on a worklog is the ACCOUNT-type work attribute, found at run time.
 - API errors print as `error: jira: HTTP <code>: <messages>` (exit 1); a 401 adds `unauthorized (check token/credentials)`, and `scope does not match` is explained above. A 200 that isn't JSON (proxy, wrong URL) reports `HTTP 200 but response is not JSON`.

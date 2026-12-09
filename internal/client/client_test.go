@@ -924,3 +924,39 @@ func TestSendRejectsNonJSONWithoutResult(t *testing.T) {
 		t.Errorf("JSON body with nil out: %v", err)
 	}
 }
+
+func TestUsersBulkRequestShape(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		io.WriteString(w, `{"isLast":true,"values":[{"accountId":"712020:a","displayName":"A"}]}`)
+	})
+	got, err := c.UsersBulk([]string{"712020:a", "557058:b"})
+	if err != nil || len(got) != 1 || got[0]["displayName"] != "A" || len(*reqs) != 1 {
+		t.Fatalf("got %v err %v reqs %d", got, err, len(*reqs))
+	}
+	r := (*reqs)[0]
+	if r.Method != "GET" || r.Path != "/rest/api/2/user/bulk" ||
+		r.RawQuery != "accountId=712020%3Aa&accountId=557058%3Ab&maxResults=200&startAt=0" {
+		t.Errorf("request = %s %s?%s", r.Method, r.Path, r.RawQuery)
+	}
+}
+
+func TestUsersBulkChunksAndPages(t *testing.T) {
+	ids := make([]string, 450)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("id%d", i)
+	}
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		q, _ := url.ParseQuery(r.RawQuery)
+		n := len(q["accountId"])
+		io.WriteString(w, fmt.Sprintf(`{"isLast":true,"values":[{"accountId":%q}]}`, fmt.Sprint(n)))
+	})
+	got, err := c.UsersBulk(ids)
+	if err != nil || len(got) != 3 || len(*reqs) != 3 {
+		t.Fatalf("got %d err %v reqs %d", len(got), err, len(*reqs))
+	}
+	for i, want := range []string{"200", "200", "50"} {
+		if got[i]["accountId"] != want {
+			t.Errorf("chunk %d had %v ids, want %s", i, got[i]["accountId"], want)
+		}
+	}
+}
