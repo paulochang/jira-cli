@@ -1,927 +1,528 @@
 package client_test
 
-// Tests for the Tempo endpoints. The constants are sanitized captures of the
-// live server (Phase 0, 2026-10-24); no test here can reach a real server.
+// Tests for the Tempo Cloud endpoints. The fixtures are sanitised live
+// responses (testdata/cloud/t_*.json, 2026-12-09); the write shapes follow the
+// OpenAPI file of https://apidocs.tempo.io (tempo-openapi.yaml). Nothing here
+// reaches a real server.
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/paulochang/jira-cli/internal/client"
+	"github.com/paulochang/jira-cli/internal/config"
 )
 
-const searchResp = `[
-  {
-    "billableSeconds": 7200,
-    "timeSpent": "2h",
-    "comment": "**ACM-1** prepared the workshop",
-    "location": {
-      "name": "Utopia",
-      "id": 3
-    },
-    "attributes": {
-      "_Contract_": {
-        "workAttributeId": 1,
-        "value": "1000000004",
-        "type": "ACCOUNT",
-        "key": "_Contract_",
-        "name": "Contract"
-      }
-    },
-    "timeSpentSeconds": 7200,
-    "tempoWorklogId": 9100003,
-    "issue": {
-      "versions": [],
-      "key": "ACM-10004",
-      "id": 2447597,
-      "issueStatus": "Open",
-      "accountKey": "1000000004",
-      "parentKey": "ACM-10002",
-      "parentIssue": {
-        "summary": "Maintenance work",
-        "issueType": "Task",
-        "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=10918&avatarType=issuetype"
-      },
-      "reporterKey": "JIRAUSER10001",
-      "internalIssue": false,
-      "epicKey": "ACM-10001",
-      "epicIssue": {
-        "summary": "Time tracking",
-        "issueType": "Epic",
-        "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=14807&avatarType=issuetype"
-      },
-      "components": [],
-      "summary": "Internal work",
-      "issueType": "General Task",
-      "projectId": 10999,
-      "projectKey": "ACM",
-      "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=14816&avatarType=issuetype"
-    },
-    "originId": 9100003,
-    "worker": "alice.example",
-    "updater": "alice.example",
-    "started": "2026-09-28 05:43:00.000",
-    "originTaskId": 2447597,
-    "dateCreated": "2026-10-01 05:43:49.000",
-    "dateUpdated": "2026-10-01 05:43:49.000"
-  },
-  {
-    "billableSeconds": 28800,
-    "timeSpent": "1d",
-    "comment": "**ACM-2** fixed the build\nsynced the content to Stage",
-    "location": {
-      "name": "Utopia",
-      "id": 3
-    },
-    "attributes": {
-      "_Contract_": {
-        "workAttributeId": 1,
-        "value": "1000000004",
-        "type": "ACCOUNT",
-        "key": "_Contract_",
-        "name": "Contract"
-      }
-    },
-    "timeSpentSeconds": 28800,
-    "tempoWorklogId": 9100001,
-    "issue": {
-      "versions": [],
-      "key": "ACM-10003",
-      "id": 9000001,
-      "issueStatus": "Open",
-      "accountKey": "1000000004",
-      "estimatedRemainingSeconds": 0,
-      "parentKey": "ACM-10002",
-      "parentIssue": {
-        "summary": "Maintenance work",
-        "issueType": "Task",
-        "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=10918&avatarType=issuetype"
-      },
-      "reporterKey": "JIRAUSER10001",
-      "internalIssue": false,
-      "epicKey": "ACM-10001",
-      "epicIssue": {
-        "summary": "Time tracking",
-        "issueType": "Epic",
-        "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=14807&avatarType=issuetype"
-      },
-      "components": [],
-      "summary": "Project work",
-      "issueType": "General Task",
-      "projectId": 10999,
-      "projectKey": "ACM",
-      "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=14816&avatarType=issuetype"
-    },
-    "originId": 9100001,
-    "worker": "alice.example",
-    "updater": "alice.example",
-    "started": "2026-09-28 09:00:00.000",
-    "originTaskId": 9000001,
-    "dateCreated": "2026-10-01 02:30:00.000",
-    "dateUpdated": "2026-10-01 05:43:17.000"
-  },
-  {
-    "billableSeconds": 14400,
-    "timeSpent": "4h",
-    "comment": "Working on issue HR-10001",
-    "location": {
-      "name": "Utopia",
-      "id": 3
-    },
-    "attributes": {
-      "_Contract_": {
-        "workAttributeId": 1,
-        "value": "1000000005",
-        "type": "ACCOUNT",
-        "key": "_Contract_",
-        "name": "Contract"
-      }
-    },
-    "timeSpentSeconds": 14400,
-    "tempoWorklogId": 9100002,
-    "issue": {
-      "versions": [],
-      "key": "HR-10001",
-      "id": 9000002,
-      "issueStatus": "Open",
-      "accountKey": "1000000003",
-      "parentKey": "HR-10002",
-      "parentIssue": {
-        "summary": "Alice Example",
-        "issueType": "Epic",
-        "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=18104&avatarType=issuetype"
-      },
-      "reporterKey": "JIRAUSER10002",
-      "internalIssue": false,
-      "components": [],
-      "summary": "Alice Example: Absence",
-      "issueType": "Task",
-      "projectId": 10200,
-      "projectKey": "HR",
-      "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=14811&avatarType=issuetype"
-    },
-    "originId": 9100002,
-    "worker": "alice.example",
-    "updater": "alice.example",
-    "started": "2026-09-29 09:00:00.000",
-    "originTaskId": 9000002,
-    "dateCreated": "2026-10-01 05:26:35.000",
-    "dateUpdated": "2026-10-01 05:26:35.000"
-  }
-]`
+const (
+	me       = "557058:00000000-0000-0000-0000-000000000001"
+	acctKey1 = "1000000001"
+)
 
-const worklogResp = `{
-  "billableSeconds": 28800,
-  "timeSpent": "1d",
-  "comment": "**ACM-2** fixed the build\nsynced the content to Stage",
-  "location": {
-    "name": "Utopia",
-    "id": 3
-  },
-  "attributes": {
-    "_Contract_": {
-      "workAttributeId": 1,
-      "value": "1000000004",
-      "type": "ACCOUNT",
-      "key": "_Contract_",
-      "name": "Contract"
-    }
-  },
-  "timeSpentSeconds": 28800,
-  "tempoWorklogId": 9100001,
-  "issue": {
-    "versions": [],
-    "key": "ACM-10003",
-    "id": 9000001,
-    "reporterKey": "JIRAUSER10001",
-    "issueStatus": "Open",
-    "internalIssue": false,
-    "accountKey": "1000000004",
-    "parentKey": "ACM-10002",
-    "parentIssue": {
-      "issueType": "Task",
-      "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=10918&avatarType=issuetype",
-      "summary": "Maintenance work"
-    },
-    "estimatedRemainingSeconds": 0,
-    "epicKey": "ACM-10001",
-    "epicIssue": {
-      "issueType": "Epic",
-      "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=14807&avatarType=issuetype",
-      "summary": "Time tracking"
-    },
-    "components": [],
-    "issueType": "General Task",
-    "projectId": 10999,
-    "projectKey": "ACM",
-    "iconUrl": "/secure/viewavatar?size=xsmall&avatarId=14816&avatarType=issuetype",
-    "summary": "Project work"
-  },
-  "originId": 9100001,
-  "worker": "alice.example",
-  "updater": "alice.example",
-  "started": "2026-09-28 09:00:00.000",
-  "originTaskId": 9000001,
-  "dateCreated": "2026-10-01 02:30:00.000",
-  "dateUpdated": "2026-10-01 05:43:17.000"
-}`
-
-const scheduleResp = `{
-  "numberOfWorkingDays": 3,
-  "requiredSeconds": 86400,
-  "days": [
-    {
-      "date": "2026-12-21",
-      "requiredSeconds": 28800,
-      "type": "WORKING_DAY"
-    },
-    {
-      "date": "2026-12-22",
-      "requiredSeconds": 28800,
-      "type": "WORKING_DAY"
-    },
-    {
-      "date": "2026-12-23",
-      "requiredSeconds": 28800,
-      "type": "WORKING_DAY"
-    },
-    {
-      "date": "2026-12-24",
-      "requiredSeconds": 0,
-      "type": "HOLIDAY",
-      "holiday": {
-        "name": "Company Christmas Eve",
-        "description": "",
-        "durationSeconds": 86400
-      }
-    },
-    {
-      "date": "2026-12-25",
-      "requiredSeconds": 0,
-      "type": "HOLIDAY",
-      "holiday": {
-        "name": "1. Weihnachtstag",
-        "description": "",
-        "durationSeconds": 86400
-      }
-    },
-    {
-      "date": "2026-12-26",
-      "requiredSeconds": 0,
-      "type": "HOLIDAY_AND_NON_WORKING_DAY",
-      "holiday": {
-        "name": "2. Weihnachtstag",
-        "description": "",
-        "durationSeconds": 86400
-      }
-    },
-    {
-      "date": "2026-12-27",
-      "requiredSeconds": 0,
-      "type": "NON_WORKING_DAY"
-    }
-  ]
-}`
-
-const periodOpenResp = `{
-  "user": {
-    "self": "https://jira.example.com/rest/api/2/user?username=alice.example",
-    "name": "alice.example",
-    "key": "alice.example",
-    "displayName": "Alice Example",
-    "avatar": "https://jira.example.com/secure/useravatar?size=small&ownerId=alice.example&avatarId=10122"
-  },
-  "status": "ready_to_submit",
-  "workedSeconds": 108000,
-  "submittedSeconds": 0,
-  "requiredSeconds": 144000,
-  "requiredSecondsRelativeToday": 144000,
-  "period": {
-    "periodView": "WEEK",
-    "dateFrom": "2026-09-28",
-    "dateTo": "2026-10-04"
-  },
-  "smartDateString": "Period 28/Sep/26",
-  "worklogs": {
-    "href": "https://jira.example.com/rest/tempo-timesheets/3/worklogs?username=alice.example&dateFrom=2026-09-28&dateTo=2026-10-04"
-  }
-}`
-
-const periodApprovedResp = `{
-  "user": {
-    "self": "https://jira.example.com/rest/api/2/user?username=alice.example",
-    "name": "alice.example",
-    "key": "alice.example",
-    "displayName": "Alice Example",
-    "avatar": "https://jira.example.com/secure/useravatar?size=small&ownerId=alice.example&avatarId=10122"
-  },
-  "status": "approved",
-  "workedSeconds": 144000,
-  "submittedSeconds": 144000,
-  "requiredSeconds": 144000,
-  "requiredSecondsRelativeToday": 144000,
-  "period": {
-    "periodView": "WEEK",
-    "dateFrom": "2026-09-21",
-    "dateTo": "2026-09-27"
-  },
-  "smartDateString": "Period 21/Sep/26",
-  "action": {
-    "name": "approve",
-    "comment": "",
-    "reviewer": {
-      "self": "https://jira.example.com/rest/api/2/user?username=jreviewer",
-      "name": "jreviewer",
-      "key": "JIRAUSER10001",
-      "displayName": "J Reviewer",
-      "avatar": "https://jira.example.com/secure/useravatar?size=small&ownerId=JIRAUSER10001&avatarId=36601"
-    },
-    "actor": {
-      "self": "https://jira.example.com/rest/api/2/user?username=jreviewer",
-      "name": "jreviewer",
-      "key": "JIRAUSER10001",
-      "displayName": "J Reviewer",
-      "avatar": "https://jira.example.com/secure/useravatar?size=small&ownerId=JIRAUSER10001&avatarId=36601"
-    },
-    "created": "2026-10-01T13:07:12.000"
-  },
-  "worklogs": {
-    "href": "https://jira.example.com/rest/tempo-timesheets/3/worklogs?username=alice.example&dateFrom=2026-09-21&dateTo=2026-09-27"
-  }
-}`
-
-const accountsResp = `[
-  {
-    "id": 1,
-    "key": "HR",
-    "name": "Leave",
-    "lead": {
-      "key": "JIRAUSER10004",
-      "username": "alead",
-      "name": "alead",
-      "active": true,
-      "displayName": "A Lead"
-    },
-    "leadAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "contactAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "status": "OPEN",
-    "category": {
-      "id": 1,
-      "key": "Internal",
-      "name": "Internal",
-      "categorytype": {
-        "id": 3,
-        "name": "Internal",
-        "color": "#eb9111"
-      }
-    },
-    "global": false
-  },
-  {
-    "id": 161,
-    "key": "Sick",
-    "name": "Absence",
-    "lead": {
-      "key": "JIRAUSER10004",
-      "username": "alead",
-      "name": "alead",
-      "active": true,
-      "displayName": "A Lead"
-    },
-    "leadAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "contactAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "status": "OPEN",
-    "customer": {
-      "id": 1,
-      "key": "CUST-1",
-      "name": "Example Customer"
-    },
-    "category": {
-      "id": 1,
-      "key": "Internal",
-      "name": "Internal",
-      "categorytype": {
-        "id": 3,
-        "name": "Internal",
-        "color": "#eb9111"
-      }
-    },
-    "global": false
-  },
-  {
-    "id": 4252,
-    "key": "1000000002",
-    "name": "Closed_Account",
-    "lead": {
-      "key": "JIRAUSER10004",
-      "username": "alead",
-      "name": "alead",
-      "active": true,
-      "displayName": "A Lead"
-    },
-    "leadAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "contactAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "status": "CLOSED",
-    "customer": {
-      "id": 615,
-      "key": "CUST-1",
-      "name": "Example Customer"
-    },
-    "global": false
-  },
-  {
-    "id": 5377,
-    "key": "1000000005",
-    "name": "Example Bench Account",
-    "lead": {
-      "key": "JIRAUSER10004",
-      "username": "alead",
-      "name": "alead",
-      "active": true,
-      "displayName": "A Lead"
-    },
-    "leadAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "contactAvatar": "https://jira.example.com/secure/useravatar?avatarId=1",
-    "status": "OPEN",
-    "customer": {
-      "id": 81,
-      "key": "CUST-1",
-      "name": "Example Customer"
-    },
-    "global": false
-  }
-]`
-
-const issueAccountResp = `{
-  "id": "9000002",
-  "key": "HR-10001",
-  "fields": {
-    "project": {
-      "id": "10200",
-      "key": "HR",
-      "name": "Operations"
-    },
-    "customfield_10801": {
-      "self": "https://jira.example.com/rest/tempo-accounts/1/account/4250",
-      "id": "4250",
-      "key": "1000000003",
-      "name": "Example_Project_Account"
-    }
-  }
-}`
-
-const workAttributeResp = `[{"id":1,"key":"_Contract_","name":"Contract","type":{"name":"Account","value":"ACCOUNT","systemType":false},"externalUrl":"/rest/tempo-rest/1.0/accounts/json/billingKeyList/{IssueKey}","required":true,"sequence":0}]`
-
-const errMissingResp = `{"errors":{},"errorMessages":[],"reasons":[]}`
-
-const errBadDateResp = `{
-  "message": "Cannot parse \"2026-13-02\": Value 13 for monthOfYear must be in the range [1,12]",
-  "status-code": 500,
-  "stack-trace": "Please contact your admin passing attached Log''s referral number: 00000000-0000-0000-0000-000000000000"
-}`
-
-const fieldsResp = `[
-  {"id":"summary","name":"Summary","custom":false,"schema":{"type":"string","system":"summary"}},
-  {"id":"customfield_10801","name":"Account","custom":true,"schema":{"type":"com.tempoplugin.tempo-accounts:accounts.customfield","custom":"com.tempoplugin.tempo-accounts:accounts.customfield","customId":10801}},
-  {"id":"customfield_10001","name":"Other","custom":true,"schema":{"type":"string","custom":"com.atlassian.jira.plugin.system.customfieldtypes:textfield","customId":10001}}
-]`
-
-func TestWorklogDecoding(t *testing.T) {
-	var ws []client.Worklog
-	if err := json.Unmarshal([]byte(searchResp), &ws); err != nil {
-		t.Fatal(err)
-	}
-	if len(ws) != 3 {
-		t.Fatalf("got %d worklogs", len(ws))
-	}
-	w := ws[1]
-	if w.ID != 9100001 || w.Started != "2026-09-28 09:00:00.000" || w.Seconds != 28800 || w.BillableSeconds != 28800 ||
-		w.Comment != "**ACM-2** fixed the build\nsynced the content to Stage" ||
-		w.Issue.Key != "ACM-10003" || w.Issue.Summary != "Project work" ||
-		w.Worker != "alice.example" || w.Account != "1000000004" {
-		t.Errorf("decoded %+v", w)
-	}
-	var one client.Worklog
-	if err := json.Unmarshal([]byte(worklogResp), &one); err != nil {
-		t.Fatal(err)
-	}
-	if one.ID != 9100001 || one.Account != "1000000004" || one.Seconds != 28800 {
-		t.Errorf("GET-one decoded %+v", one)
-	}
-	// A worklog without the Contract attribute decodes with an empty Account.
-	var bare client.Worklog
-	if err := json.Unmarshal([]byte(`{"tempoWorklogId":1,"issue":{"key":"A-1"}}`), &bare); err != nil || bare.Account != "" || bare.Issue.Key != "A-1" {
-		t.Errorf("bare: %+v %v", bare, err)
-	}
-}
-
-func TestSearchWorklogsBody(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, searchResp) })
-	ws, err := c.SearchWorklogs(client.WorklogQuery{From: "2026-09-28", To: "2026-10-04", Workers: []string{"alice.example"}})
-	if err != nil || len(ws) != 3 {
-		t.Fatalf("%v %v", ws, err)
-	}
-	r := (*reqs)[0]
-	if r.Method != "POST" || r.Path != "/rest/tempo-timesheets/4/worklogs/search" {
-		t.Errorf("request %s %s", r.Method, r.Path)
-	}
-	want := map[string]any{"from": "2026-09-28", "to": "2026-10-04", "worker": []any{"alice.example"}}
-	if got := r.json(t); !reflect.DeepEqual(got, want) { // no taskKey without issues
-		t.Errorf("body %v want %v", got, want)
-	}
-
-	_, err = c.SearchWorklogs(client.WorklogQuery{From: "2026-09-28", To: "2026-10-04",
-		Workers: []string{"a", "b"}, Issues: []string{"ACM-10003", "HR-10001"}})
+func raw(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cloud", name+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = map[string]any{"from": "2026-09-28", "to": "2026-10-04", "worker": []any{"a", "b"},
-		"taskKey": []any{"ACM-10003", "HR-10001"}}
-	if got := (*reqs)[1].json(t); !reflect.DeepEqual(got, want) {
-		t.Errorf("body %v want %v", got, want)
-	}
+	return string(b)
 }
 
-func TestSearchWorklogsNeedsWorker(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, "[]") })
-	for _, q := range []client.WorklogQuery{
-		{From: "2026-01-01", To: "2026-01-02"},
-		{From: "2026-01-01", To: "2026-01-02", Workers: []string{}, Issues: []string{"ACM-1"}},
-	} {
-		if _, err := c.SearchWorklogs(q); err == nil || !strings.Contains(err.Error(), "worker") {
-			t.Errorf("%+v: err %v", q, err)
+// twoHosts returns a client whose Jira and Tempo targets are separate fakes,
+// and the logs of both. The Tempo base is <fake>/4.
+func twoHosts(t *testing.T, jira, tempo func(rec, http.ResponseWriter)) (*client.Client, *hostLog, *hostLog) {
+	t.Helper()
+	if jira == nil {
+		jira = func(r rec, w http.ResponseWriter) {
+			t.Errorf("unexpected Jira request %s %s", r.Method, r.Path)
+			w.WriteHeader(500)
 		}
 	}
-	if len(*reqs) != 0 {
-		t.Errorf("sent %d requests", len(*reqs))
-	}
-}
-
-func TestSearchWorklogsSortsAndNeverNil(t *testing.T) {
-	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
-		io.WriteString(w, `[{"tempoWorklogId":9,"started":"2026-10-02 09:00:00.000"},
-			{"tempoWorklogId":7,"started":"2026-10-01 09:00:00.000"},
-			{"tempoWorklogId":3,"started":"2026-10-02 09:00:00.000"}]`)
-	})
-	ws, err := c.SearchWorklogs(client.WorklogQuery{From: "a", To: "b", Workers: []string{"u"}})
+	js, jl := fakeHost(t, jira)
+	ts, tl := fakeHost(t, tempo)
+	c, err := client.New(&config.Config{URL: js.URL, APIURL: js.URL, Email: "me@example.com", Token: "JIRA-SECRET",
+		TempoToken: "TEMPO-SECRET", TempoURL: ts.URL + "/4"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []int
-	for _, w := range ws {
-		ids = append(ids, w.ID)
-	}
-	if !reflect.DeepEqual(ids, []int{7, 3, 9}) {
-		t.Errorf("order %v", ids)
-	}
-	c, _ = newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, "[]") })
-	ws, err = c.SearchWorklogs(client.WorklogQuery{From: "a", To: "b", Workers: []string{"u"}})
-	if err != nil || ws == nil || len(ws) != 0 {
-		t.Errorf("empty: %#v %v", ws, err)
-	}
+	return c, jl, tl
 }
 
-func TestSchedule(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, scheduleResp) })
-	days, err := c.Schedule("alice.example", "2026-12-21", "2026-12-27")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := (*reqs)[0]
-	q, _ := url.ParseQuery(r.RawQuery)
-	if r.Method != "GET" || r.Path != "/rest/tempo-core/1/user/schedule" ||
-		q.Get("user") != "alice.example" || q.Get("from") != "2026-12-21" || q.Get("to") != "2026-12-27" {
-		t.Errorf("request %s %s?%s", r.Method, r.Path, r.RawQuery)
-	}
-	want := []client.ScheduleDay{
-		{Date: "2026-12-21", Type: "WORKING_DAY", RequiredSeconds: 28800},
-		{Date: "2026-12-22", Type: "WORKING_DAY", RequiredSeconds: 28800},
-		{Date: "2026-12-23", Type: "WORKING_DAY", RequiredSeconds: 28800},
-		{Date: "2026-12-24", Type: "HOLIDAY", Holiday: "Company Christmas Eve"},
-		{Date: "2026-12-25", Type: "HOLIDAY", Holiday: "1. Weihnachtstag"},
-		{Date: "2026-12-26", Type: "HOLIDAY_AND_NON_WORKING_DAY", Holiday: "2. Weihnachtstag"},
-		{Date: "2026-12-27", Type: "NON_WORKING_DAY"},
-	}
-	if !reflect.DeepEqual(days, want) {
-		t.Errorf("days %+v\nwant %+v", days, want)
-	}
-}
-
-func TestPeriodQueries(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
-		if strings.Contains(r.RawQuery, "periodStartDate") {
-			io.WriteString(w, periodApprovedResp)
+func serve(routes map[string]string) func(rec, http.ResponseWriter) {
+	return func(r rec, w http.ResponseWriter) {
+		body, ok := routes[r.Method+" "+r.Path]
+		if !ok {
+			w.WriteHeader(404)
+			io.WriteString(w, `{"errors":[{"message":"no route `+r.Method+" "+r.Path+`"}]}`)
 			return
 		}
-		io.WriteString(w, periodOpenResp)
-	})
-	cur, err := c.Period("alice.example", "")
+		io.WriteString(w, body)
+	}
+}
+
+func TestSearchWorklogsRequestShapeAndMapping(t *testing.T) {
+	c, jl, tl := twoHosts(t, nil, serve(map[string]string{
+		"POST /4/worklogs/search": raw(t, "t_wl_search"),
+		"GET /4/work-attributes":  raw(t, "t_wattr"),
+	}))
+	ws, err := c.SearchWorklogs(client.WorklogQuery{From: "2026-12-01", To: "2026-12-09", AuthorIDs: []string{me}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := (*reqs)[0]
-	if r.Method != "GET" || r.Path != "/rest/tempo-timesheets/4/timesheet-approval/current" || r.RawQuery != "userKey=alice.example" {
-		t.Errorf("current: %s %s?%s", r.Method, r.Path, r.RawQuery)
+	if len(jl.reqs) != 0 {
+		t.Errorf("Jira got %d requests", len(jl.reqs))
 	}
-	if cur["status"] != "ready_to_submit" {
-		t.Errorf("current: %v", cur["status"])
-	}
-	past, err := c.Period("JIRAUSER1", "2026-09-24")
-	if err != nil {
-		t.Fatal(err)
-	}
-	q, _ := url.ParseQuery((*reqs)[1].RawQuery)
-	if q.Get("userKey") != "JIRAUSER1" || q.Get("periodStartDate") != "2026-09-24" || len(q) != 2 {
-		t.Errorf("past query %v", q)
-	}
-	if past["status"] != "approved" {
-		t.Errorf("past: %v", past["status"])
-	}
-}
-
-func accountsServer(t *testing.T) (*client.Client, *[]rec) {
-	return newServer(t, func(r rec, w http.ResponseWriter) {
-		switch {
-		case r.Path == "/rest/api/2/field":
-			io.WriteString(w, fieldsResp)
-		case strings.HasPrefix(r.Path, "/rest/api/2/issue/"):
-			io.WriteString(w, issueAccountResp)
-		case r.Path == "/rest/tempo-accounts/1/account/project/10200":
-			io.WriteString(w, accountsResp)
-		default:
-			w.WriteHeader(404)
-		}
-	})
-}
-
-func TestAccountsAppendsIssueAccount(t *testing.T) {
-	c, reqs := accountsServer(t)
-	got, err := c.Accounts("HR-10001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// OPEN project accounts sorted by key (CLOSED 1000000002 dropped), then the
-	// issue's own account, which isn't a project account, appended as selected.
-	want := []client.Account{
-		{Key: "1000000005", Name: "Example Bench Account"},
-		{Key: "HR", Name: "Leave"},
-		{Key: "Sick", Name: "Absence"},
-		{Key: "1000000003", Name: "Example_Project_Account", Selected: true},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("accounts %+v\nwant %+v", got, want)
-	}
-	var paths []string
-	for _, r := range *reqs {
-		paths = append(paths, r.Method+" "+r.Path+"?"+r.RawQuery)
-	}
-	wantPaths := []string{
-		"GET /rest/api/2/field?",
-		"GET /rest/api/2/issue/HR-10001?fields=project%2Ccustomfield_10801",
-		"GET /rest/tempo-accounts/1/account/project/10200?",
-	}
-	if !reflect.DeepEqual(paths, wantPaths) {
-		t.Errorf("requests %q\nwant %q", paths, wantPaths)
-	}
-}
-
-func TestAccountsMarksSelectedInList(t *testing.T) {
-	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
-		switch {
-		case r.Path == "/rest/api/2/field":
-			io.WriteString(w, fieldsResp)
-		case strings.HasPrefix(r.Path, "/rest/api/2/issue/"):
-			io.WriteString(w, `{"id":"1","key":"HR-1","fields":{"project":{"id":"10200"},"customfield_10801":{"key":"Sick","name":"Absence"}}}`)
-		default:
-			io.WriteString(w, accountsResp)
-		}
-	})
-	got, err := c.Accounts("HR-1")
-	if err != nil || len(got) != 3 {
-		t.Fatalf("%+v %v", got, err)
-	}
-	if !got[2].Selected || got[2].Key != "Sick" || got[0].Selected || got[1].Selected {
-		t.Errorf("selection: %+v", got)
-	}
-}
-
-func TestAccountsWithoutIssueAccountOrField(t *testing.T) {
-	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
-		switch {
-		case r.Path == "/rest/api/2/field":
-			io.WriteString(w, fieldsResp)
-		case strings.HasPrefix(r.Path, "/rest/api/2/issue/"):
-			io.WriteString(w, `{"fields":{"project":{"id":"10200"},"customfield_10801":null}}`)
-		default:
-			io.WriteString(w, accountsResp)
-		}
-	})
-	got, err := c.Accounts("HR-2")
-	if err != nil || len(got) != 3 {
-		t.Fatalf("%+v %v", got, err)
-	}
-	for _, a := range got {
-		if a.Selected {
-			t.Errorf("unexpected selection %+v", a)
-		}
-	}
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `[{"id":"summary","schema":{"type":"string"}}]`) })
-	if _, err := c.Accounts("HR-2"); err == nil || !strings.Contains(err.Error(), "Account field") || len(*reqs) != 1 {
-		t.Errorf("no field: %v (%d requests)", err, len(*reqs))
-	}
-}
-
-func TestUserEncodesUsername(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"name":"j&doe","key":"JIRAUSER1"}`) })
-	u, err := c.User("j&doe x")
-	if err != nil || u["key"] != "JIRAUSER1" {
-		t.Fatalf("%v %v", u, err)
-	}
-	r := (*reqs)[0]
-	if r.Method != "GET" || r.Path != "/rest/api/2/user" || r.RawQuery != "username=j%26doe+x" {
+	r := tl.reqs[0]
+	if r.Method != "POST" || r.Path != "/4/worklogs/search" || r.RawQuery != "limit=1000&offset=0" {
 		t.Errorf("request %s %s?%s", r.Method, r.Path, r.RawQuery)
 	}
-}
-
-func TestTempoErrorBodies(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		status int
-		body   string
-		want   string
-	}{
-		{"missing worklog: Jira shape but empty", 400, errMissingResp,
-			`jira: HTTP 400: {"errors":{},"errorMessages":[],"reasons":[]}`},
-		{"bad date: Tempo message field", 500, errBadDateResp,
-			`jira: HTTP 500: Cannot parse "2026-13-02": Value 13 for monthOfYear must be in the range [1,12]`},
-	} {
-		c, _ := newServer(t, func(r rec, w http.ResponseWriter) { w.WriteHeader(tc.status); io.WriteString(w, tc.body) })
-		_, err := c.SearchWorklogs(client.WorklogQuery{From: "a", To: "b", Workers: []string{"u"}})
-		if err == nil || err.Error() != tc.want {
-			t.Errorf("%s: got %v\nwant %s", tc.name, err, tc.want)
-		}
+	if got := r.Header.Get("Authorization"); got != "Bearer TEMPO-SECRET" {
+		t.Errorf("auth %q", got)
 	}
-}
-
-func TestCreateWorklogBody(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `[]`) })
-	b := 5400
-	full := client.NewWorklog{Worker: "alice.example", OriginTaskID: "ACM-10003", Started: "2026-10-20 09:00:00.000",
-		TimeSpentSeconds: 7200, BillableSeconds: &b, Comment: "**ACM-1** <done> & more",
-		Attributes: client.NewContract(1, "1000000004")}
-	if _, err := c.CreateWorklog(full); err != nil {
-		t.Fatal(err)
-	}
-	r := (*reqs)[0]
-	if r.Method != "POST" || r.Path != "/rest/tempo-timesheets/4/worklogs" {
-		t.Errorf("request %s %s", r.Method, r.Path)
-	}
-	want := map[string]any{"worker": "alice.example", "originTaskId": "ACM-10003", "started": "2026-10-20 09:00:00.000",
-		"timeSpentSeconds": 7200.0, "billableSeconds": 5400.0, "comment": "**ACM-1** <done> & more",
-		"attributes": map[string]any{"_Contract_": map[string]any{"name": "Contract", "workAttributeId": 1.0, "value": "1000000004"}}}
+	want := map[string]any{"authorIds": []any{me}, "from": "2026-12-01", "to": "2026-12-09"}
 	if got := r.json(t); !reflect.DeepEqual(got, want) {
-		t.Errorf("full body %v\nwant %v", got, want)
+		t.Errorf("body %v, want %v", got, want)
 	}
-
-	min := client.NewWorklog{Worker: "w", OriginTaskID: "A-1", Started: "2026-10-20 09:30:00.000", TimeSpentSeconds: 60,
-		Attributes: client.NewContract(1, "X")}
-	if _, err := c.CreateWorklog(min); err != nil {
-		t.Fatal(err)
+	if len(ws) != 3 {
+		t.Fatalf("%d worklogs", len(ws))
 	}
-	body := string((*reqs)[1].Body)
-	if strings.Contains(body, "billableSeconds") {
-		t.Errorf("minimal body has billableSeconds: %s", body)
-	}
-	if !strings.Contains(body, `"comment":""`) {
-		t.Errorf("minimal body: %s", body)
-	}
-}
-
-func TestToWriteFromSearchFixture(t *testing.T) {
-	var ws []client.Worklog
-	if err := json.Unmarshal([]byte(searchResp), &ws); err != nil {
-		t.Fatal(err)
-	}
-	n := client.ToWrite(ws[1], 7)
-	b, _ := json.Marshal(n)
-	var got map[string]any
-	json.Unmarshal(b, &got)
-	attrs := got["attributes"].(map[string]any)["_Contract_"].(map[string]any)
-	if attrs["workAttributeId"] != 7.0 || attrs["value"] != "1000000004" || attrs["name"] != "Contract" {
-		t.Errorf("attributes %v", attrs)
-	}
-	if got["worker"] != "alice.example" || got["started"] != "2026-09-28 09:00:00.000" || got["timeSpentSeconds"] != 28800.0 ||
-		got["billableSeconds"] != 28800.0 || got["comment"] != ws[1].Comment {
-		t.Errorf("body %s", b)
-	}
-	// originTaskId is the issue id, as a string.
-	id, ok := got["originTaskId"].(string)
-	if !ok || id == "" || id == "0" || strings.Contains(id, "ACM") {
-		t.Errorf("originTaskId %v", got["originTaskId"])
-	}
-}
-
-func TestWorkAttributeID(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, workAttributeResp) })
-	id, err := c.WorkAttributeID()
-	if err != nil || id != 1 {
-		t.Fatalf("%d %v", id, err)
-	}
-	if r := (*reqs)[0]; r.Method != "GET" || r.Path != "/rest/tempo-core/1/work-attribute" {
-		t.Errorf("request %s %s", r.Method, r.Path)
-	}
-	c, _ = newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `[{"id":2,"key":"Other"}]`) })
-	if _, err := c.WorkAttributeID(); err == nil || err.Error() != "work attribute id unknown" {
-		t.Errorf("not found: %v", err)
-	}
-}
-
-func TestCreateWorklogDecodesArrayAndObject(t *testing.T) {
-	for name, resp := range map[string]string{
-		"array":  `[{"tempoWorklogId":11}]`,
-		"object": `{"tempoWorklogId":11}`,
-	} {
-		c, _ := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, resp) })
-		ws, err := c.CreateWorklog(client.NewWorklog{})
-		if err != nil || len(ws) != 1 || ws[0].ID != 11 {
-			t.Errorf("%s: %v %v", name, ws, err)
+	for i := 1; i < len(ws); i++ { // sorted by date, time, id
+		a, b := ws[i-1], ws[i]
+		if a.StartDate+a.StartTime > b.StartDate+b.StartTime {
+			t.Errorf("not sorted: %v before %v", a.ID, b.ID)
 		}
 	}
-	c, _ := newServer(t, func(r rec, w http.ResponseWriter) { w.WriteHeader(204) })
-	if ws, err := c.CreateWorklog(client.NewWorklog{}); err != nil || len(ws) != 0 {
-		t.Errorf("empty: %v %v", ws, err)
+	w := ws[0]
+	if w.ID != 5141625 || w.IssueID != 239165 || w.Author != me || w.StartDate != "2026-12-01" || w.StartTime != "08:00:00" ||
+		w.Seconds != 23400 || w.BillableSeconds != 23400 || !strings.HasPrefix(w.Comment, "**ACM-1**") ||
+		w.Account != acctKey1 || w.AttrKey != "_Contract_" {
+		t.Errorf("%+v", w)
+	}
+}
+
+func TestSearchWorklogsSendsIssueIDsAndNeedsAnAuthor(t *testing.T) {
+	c, _, tl := twoHosts(t, nil, serve(map[string]string{"POST /4/worklogs/search": `{"metadata":{"count":0},"results":[]}`}))
+	if _, err := c.SearchWorklogs(client.WorklogQuery{From: "2026-12-01", To: "2026-12-02"}); err == nil ||
+		!strings.Contains(err.Error(), "author") {
+		t.Errorf("err = %v", err)
+	}
+	if len(tl.reqs) != 0 {
+		t.Errorf("a search without author sent %d requests", len(tl.reqs))
+	}
+	ws, err := c.SearchWorklogs(client.WorklogQuery{From: "2026-12-01", To: "2026-12-02", AuthorIDs: []string{me}, IssueIDs: []int64{239165, 7}})
+	if err != nil || len(ws) != 0 {
+		t.Fatalf("%v %v", ws, err)
+	}
+	if got := tl.reqs[0].json(t)["issueIds"]; !reflect.DeepEqual(got, []any{float64(239165), float64(7)}) {
+		t.Errorf("issueIds %v", got)
+	}
+	if len(tl.reqs) != 1 {
+		t.Errorf("no worklog, so no work attribute lookup: %d requests", len(tl.reqs))
+	}
+}
+
+// metadata.next (and self) point at another host in real responses. They must
+// never be requested; the next page comes from offset/limit on the own base.
+func TestSearchWorklogsPagesWithOffsetAndNeverFollowsNext(t *testing.T) {
+	defer client.SetPageSize(2)()
+	foreign, fl := fakeHost(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"results":[]}`) })
+	page := func(ids ...int) string {
+		var rs []string
+		for _, id := range ids {
+			rs = append(rs, `{"tempoWorklogId":`+strconv.Itoa(id)+`,"issue":{"id":1},"startDate":"2026-12-01","startTime":"0`+strconv.Itoa(id)+`:00:00","timeSpentSeconds":60,"author":{"accountId":"`+me+`"}}`)
+		}
+		return strings.Join(rs, ",")
+	}
+	var seen []string
+	c, _, tl := twoHosts(t, nil, func(r rec, w http.ResponseWriter) {
+		if r.Path == "/4/work-attributes" {
+			io.WriteString(w, raw(t, "t_wattr"))
+			return
+		}
+		seen = append(seen, r.RawQuery)
+		next := `,"next":"` + foreign.URL + `/4/worklogs/search?offset=X"`
+		switch r.RawQuery {
+		case "limit=2&offset=0":
+			io.WriteString(w, `{"self":"`+foreign.URL+`/x","metadata":{"count":2`+next+`},"results":[`+page(1, 2)+`]}`)
+		case "limit=2&offset=2":
+			io.WriteString(w, `{"metadata":{"count":2`+next+`},"results":[`+page(3, 4)+`]}`)
+		default:
+			io.WriteString(w, `{"metadata":{"count":1},"results":[`+page(5)+`]}`)
+		}
+	})
+	ws, err := c.SearchWorklogs(client.WorklogQuery{From: "2026-12-01", To: "2026-12-09", AuthorIDs: []string{me}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 5 {
+		t.Errorf("%d worklogs", len(ws))
+	}
+	if want := []string{"limit=2&offset=0", "limit=2&offset=2", "limit=2&offset=4"}; !reflect.DeepEqual(seen, want) {
+		t.Errorf("queries %v", seen)
+	}
+	if len(fl.reqs) != 0 {
+		t.Errorf("a foreign next/self URL was requested: %v", fl.paths())
+	}
+	for _, r := range tl.reqs {
+		if strings.Contains(r.Header.Get("Authorization"), "JIRA") {
+			t.Error("Jira credentials sent to Tempo")
+		}
 	}
 }
 
 func TestGetWorklog(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, worklogResp) })
-	w, err := c.GetWorklog(9100001)
+	c, _, _ := twoHosts(t, nil, serve(map[string]string{
+		"GET /4/worklogs/5029122": raw(t, "t_wl_one"),
+		"GET /4/work-attributes":  raw(t, "t_wattr"),
+	}))
+	w, err := c.GetWorklog(5029122)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := (*reqs)[0]; r.Method != "GET" || r.Path != "/rest/tempo-timesheets/4/worklogs/9100001" || len(r.Body) != 0 {
-		t.Errorf("request %+v", r)
+	if w.ID != 5029122 || w.Author != me || w.Account != acctKey1 || w.StartTime != "10:00:00" || w.IssueID != 239165 {
+		t.Errorf("%+v", w)
 	}
-	if w.ID != 9100001 || w.Seconds != 28800 || w.Account != "1000000004" {
-		t.Errorf("decoded %+v", w)
-	}
-	// a missing worklog is a 400 with an empty Jira-shaped body
-	c, _ = newServer(t, func(r rec, w http.ResponseWriter) {
-		w.WriteHeader(400)
-		io.WriteString(w, errMissingResp)
-	})
-	if _, err := c.GetWorklog(1); err == nil || err.Error() != "tempo: worklog 1 not found" {
-		t.Errorf("missing worklog: %v", err)
-	}
-	// a 400 that says something keeps Tempo's message
-	c, _ = newServer(t, func(r rec, w http.ResponseWriter) {
-		w.WriteHeader(400)
-		io.WriteString(w, `{"errorMessages":["bad id"]}`)
-	})
-	if _, err := c.GetWorklog(1); err == nil || !strings.Contains(err.Error(), "bad id") {
-		t.Errorf("400 with message: %v", err)
+	_, err = c.GetWorklog(9)
+	if err == nil || err.Error() != "tempo: worklog 9 not found" {
+		t.Errorf("err = %v", err)
 	}
 }
 
-func TestUpdateAndDeleteWorklog(t *testing.T) {
-	var one client.Worklog
-	if err := json.Unmarshal([]byte(worklogResp), &one); err != nil {
+func TestCreateWorklogBody(t *testing.T) {
+	var got rec
+	c, _, _ := twoHosts(t, nil, func(r rec, w http.ResponseWriter) {
+		got = r
+		io.WriteString(w, raw(t, "t_wl_one"))
+	})
+	b := 3600
+	w, err := c.CreateWorklog(client.NewWorklog{IssueID: 239165, AuthorAccountID: me, StartDate: "2026-12-01", StartTime: "09:00:00",
+		TimeSpentSeconds: 7200, BillableSeconds: &b, Description: "did x",
+		Attributes: []client.Attribute{{Key: "_Contract_", Value: acctKey1}}})
+	if err != nil || w.ID != 5029122 {
+		t.Fatalf("%+v %v", w, err)
+	}
+	if got.Method != "POST" || got.Path != "/4/worklogs" || got.RawQuery != "" {
+		t.Errorf("request %s %s?%s", got.Method, got.Path, got.RawQuery)
+	}
+	want := map[string]any{"issueId": float64(239165), "authorAccountId": me, "startDate": "2026-12-01", "startTime": "09:00:00",
+		"timeSpentSeconds": float64(7200), "billableSeconds": float64(3600), "description": "did x",
+		"attributes": []any{map[string]any{"key": "_Contract_", "value": acctKey1}}}
+	if g := got.json(t); !reflect.DeepEqual(g, want) {
+		t.Errorf("body %v\nwant %v", g, want)
+	}
+	// billableSeconds is left out when unset
+	if _, err := c.CreateWorklog(client.NewWorklog{IssueID: 1, AuthorAccountID: me, StartDate: "2026-12-01", TimeSpentSeconds: 60}); err != nil {
 		t.Fatal(err)
 	}
-	body := client.ToWrite(one, 1)
-	for name, resp := range map[string]func(w http.ResponseWriter){
-		"204":  func(w http.ResponseWriter) { w.WriteHeader(204) },
-		"json": func(w http.ResponseWriter) { io.WriteString(w, `{"tempoWorklogId":9100001}`) },
-	} {
-		c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { resp(w) })
-		if err := c.UpdateWorklog(9100001, body); err != nil {
-			t.Fatalf("%s update: %v", name, err)
+	if _, ok := got.json(t)["billableSeconds"]; ok {
+		t.Errorf("body %s", got.Body)
+	}
+}
+
+func TestUpdateWorklogSendsTheFullBodyBuiltFromTheRead(t *testing.T) {
+	var puts []rec
+	c, _, _ := twoHosts(t, nil, func(r rec, w http.ResponseWriter) {
+		switch {
+		case r.Method == "PUT":
+			puts = append(puts, r)
+			io.WriteString(w, raw(t, "t_wl_one"))
+		case r.Path == "/4/work-attributes":
+			io.WriteString(w, raw(t, "t_wattr"))
+		default:
+			io.WriteString(w, raw(t, "t_wl_one"))
 		}
-		if err := c.DeleteWorklog(9100001); err != nil {
-			t.Fatalf("%s delete: %v", name, err)
-		}
-		put, del := (*reqs)[0], (*reqs)[1]
-		if put.Method != "PUT" || put.Path != "/rest/tempo-timesheets/4/worklogs/9100001" {
-			t.Errorf("%s put %s %s", name, put.Method, put.Path)
-		}
-		want, _ := json.Marshal(body)
-		var wantM map[string]any
-		json.Unmarshal(want, &wantM)
-		if got := put.json(t); !reflect.DeepEqual(got, wantM) || got["timeSpentSeconds"] != 28800.0 {
-			t.Errorf("%s put body %v\nwant %v", name, got, wantM)
-		}
-		if del.Method != "DELETE" || del.Path != "/rest/tempo-timesheets/4/worklogs/9100001" || len(del.Body) != 0 {
-			t.Errorf("%s delete %+v", name, del)
+	})
+	w, err := c.GetWorklog(5029122)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Seconds, w.Account, w.Comment = 3600, "2000000002", ""
+	w.Attrs = append(w.Attrs, client.Attribute{Key: "Other", Value: "keep"})
+	body := w.WriteBody()
+	body.IssueID = 5 // an update can't change the issue: never sent
+	if err := c.UpdateWorklog(5029122, body); err != nil {
+		t.Fatal(err)
+	}
+	p := puts[0]
+	if p.Path != "/4/worklogs/5029122" {
+		t.Errorf("path %s", p.Path)
+	}
+	want := map[string]any{"authorAccountId": me, "startDate": "2026-11-02", "startTime": "10:00:00",
+		"timeSpentSeconds": float64(3600), "billableSeconds": float64(23400), "description": "",
+		"attributes": []any{map[string]any{"key": "_Contract_", "value": "2000000002"}, map[string]any{"key": "Other", "value": "keep"}}}
+	if g := p.json(t); !reflect.DeepEqual(g, want) {
+		t.Errorf("body %v\nwant %v", g, want)
+	}
+}
+
+func TestDeleteWorklog(t *testing.T) {
+	c, _, tl := twoHosts(t, nil, func(r rec, w http.ResponseWriter) { w.WriteHeader(204) })
+	if err := c.DeleteWorklog(42); err != nil {
+		t.Fatal(err)
+	}
+	if r := tl.reqs[0]; r.Method != "DELETE" || r.Path != "/4/worklogs/42" || len(r.Body) != 0 || r.RawQuery != "" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestSchedule(t *testing.T) {
+	c, _, tl := twoHosts(t, nil, serve(map[string]string{"GET /4/user-schedule/" + me: raw(t, "t_sched_h")}))
+	days, err := c.Schedule(me, "2026-12-24", "2026-12-27")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := tl.reqs[0].RawQuery; q != "from=2026-12-24&to=2026-12-27" {
+		t.Errorf("query %s", q)
+	}
+	if len(days) != 3 || days[0].Type != "HOLIDAY" || days[0].Holiday != "Company Christmas Eve" ||
+		days[2].Type != "HOLIDAY_AND_NON_WORKING_DAY" || days[2].RequiredSeconds != 0 {
+		t.Errorf("%+v", days)
+	}
+}
+
+func TestApprovalFindsThePeriodFirst(t *testing.T) {
+	c, _, tl := twoHosts(t, nil, serve(map[string]string{
+		"GET /4/periods":                        raw(t, "t_periods"),
+		"GET /4/timesheet-approvals/user/" + me: raw(t, "t_appr_wk"),
+	}))
+	a, err := c.Approval(me, "2026-12-09")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tl.reqs) != 2 || tl.reqs[0].RawQuery != "from=2026-12-09&to=2026-12-09" ||
+		tl.reqs[1].RawQuery != "from=2026-12-07&to=2026-12-13" {
+		t.Errorf("requests %v %v", tl.paths(), tl.reqs)
+	}
+	if a.From != "2026-12-07" || a.To != "2026-12-13" || a.Status != "OPEN" || a.RequiredSeconds != 144000 || a.SpentSeconds != 57600 {
+		t.Errorf("%+v", a)
+	}
+	if a.Raw["requiredSeconds"] != float64(144000) {
+		t.Errorf("raw %v", a.Raw)
+	}
+}
+
+func TestApprovalStatusAndNoPeriod(t *testing.T) {
+	c, _, _ := twoHosts(t, nil, serve(map[string]string{
+		"GET /4/periods":                        raw(t, "t_periods"),
+		"GET /4/timesheet-approvals/user/" + me: raw(t, "t_appr_old"),
+	}))
+	if a, err := c.Approval(me, "2026-12-01"); err != nil || a.Status != "OPEN" && a.Status != "APPROVED" {
+		t.Errorf("%+v %v", a, err)
+	}
+	if _, err := c.Approval(me, "2027-01-01"); err == nil || !strings.Contains(err.Error(), "no approval period contains 2027-01-01") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestAccountAttrKeyIsFoundByTypeAndCached(t *testing.T) {
+	c, _, tl := twoHosts(t, nil, serve(map[string]string{"GET /4/work-attributes": `{"metadata":{"count":2},"results":[
+		{"key":"Other","type":"INPUT_FIELD"},{"key":"_Renamed_","type":"ACCOUNT"}]}`}))
+	for i := 0; i < 2; i++ {
+		if k, err := c.AccountAttrKey(); err != nil || k != "_Renamed_" {
+			t.Fatalf("%q %v", k, err)
 		}
 	}
-	// a non-JSON 2xx is still an error
-	c, _ := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, "<html>login</html>") })
-	if c.UpdateWorklog(1, body) == nil || c.DeleteWorklog(1) == nil {
-		t.Error("non-JSON 2xx accepted")
+	if len(tl.reqs) != 1 {
+		t.Errorf("%d requests", len(tl.reqs))
+	}
+	c2, _, _ := twoHosts(t, nil, serve(map[string]string{"GET /4/work-attributes": `{"results":[{"key":"Other","type":"INPUT_FIELD"}]}`}))
+	if _, err := c2.AccountAttrKey(); err == nil || !strings.Contains(err.Error(), "ACCOUNT") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestIssueInfosUsesOneBatchedSearch(t *testing.T) {
+	var got rec
+	c, _, tl := twoHosts(t, func(r rec, w http.ResponseWriter) {
+		got = r
+		io.WriteString(w, `{"issues":[{"id":"239165","key":"ACM-10003","fields":{"summary":"S1"}},{"id":"7","key":"ACM-7","fields":{"summary":"S7"}}],"isLast":true}`)
+	}, nil)
+	m, err := c.IssueInfos([]int64{239165, 7, 239165, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Path != "/rest/api/2/search/jql" {
+		t.Errorf("path %s", got.Path)
+	}
+	b := got.json(t)
+	if b["jql"] != "id in (239165,7)" || b["maxResults"] != float64(2) || !reflect.DeepEqual(b["fields"], []any{"summary"}) {
+		t.Errorf("body %v", b)
+	}
+	if m[239165].Key != "ACM-10003" || m[7].Summary != "S7" || len(m) != 2 {
+		t.Errorf("%v", m)
+	}
+	if len(tl.reqs) != 0 {
+		t.Error("Tempo was called")
+	}
+	if m, err := c.IssueInfos(nil); err != nil || len(m) != 0 {
+		t.Errorf("%v %v", m, err)
+	}
+}
+
+// jiraWithAccountField serves the field list (the Forge Account field among
+// others) and the issue of the fixture.
+func jiraWithAccountField(t *testing.T, issueJSON string) func(rec, http.ResponseWriter) {
+	return func(r rec, w http.ResponseWriter) {
+		switch r.Path {
+		case "/rest/api/2/field":
+			io.WriteString(w, `[{"id":"customfield_10001","schema":{"custom":"com.atlassian.jira.plugin.system.customfieldtypes:float"}},
+				{"id":"customfield_10079","schema":{"custom":"ari:cloud:ecosystem::extension/aaaa-1/bbbb-2/static/account"}}]`)
+		case "/rest/api/2/issue/ACM-10003":
+			io.WriteString(w, issueJSON)
+		default:
+			w.WriteHeader(404)
+		}
+	}
+}
+
+const issueWithAccount = `{"id":"239165","key":"ACM-10003","fields":{"summary":"Issue summary 1","project":{"id":"10015","key":"ACM"},
+	"customfield_10079":{"id":5209,"value":"Account 1","optionProperties":{"name":"Account 1","id":5209,"status":"OPEN","global":false,"key":"1000000001"}}}}`
+
+func TestTempoIssueReadsTheForgeAccountField(t *testing.T) {
+	var issueReq rec
+	jira := jiraWithAccountField(t, issueWithAccount)
+	c, _, _ := twoHosts(t, func(r rec, w http.ResponseWriter) {
+		if r.Path == "/rest/api/2/issue/ACM-10003" {
+			issueReq = r
+		}
+		jira(r, w)
+	}, nil)
+	ti, err := c.TempoIssue("ACM-10003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ti.ID != 239165 || ti.Key != "ACM-10003" || ti.Summary != "Issue summary 1" || ti.ProjectID != "10015" ||
+		ti.Own == nil || ti.Own.Key != acctKey1 || ti.Own.Name != "Account 1" || !ti.Own.Selected {
+		t.Errorf("%+v %+v", ti, ti.Own)
+	}
+	if f := issueReq.RawQuery; !strings.Contains(f, "fields=summary%2Cproject%2Ccustomfield_10079") {
+		t.Errorf("query %s", f)
+	}
+	// the field is looked up once per run
+	if _, err := c.TempoIssue("ACM-10003"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTempoIssueWithoutAccountField(t *testing.T) {
+	c, _, _ := twoHosts(t, func(r rec, w http.ResponseWriter) {
+		if r.Path == "/rest/api/2/field" {
+			io.WriteString(w, `[{"id":"summary","schema":{"type":"string"}}]`)
+			return
+		}
+		io.WriteString(w, `{"id":"1","key":"ACM-1","fields":{"summary":"s","project":{"id":"10015"}}}`)
+	}, nil)
+	ti, err := c.TempoIssue("ACM-1")
+	if err != nil || ti.Own != nil || ti.ProjectID != "10015" {
+		t.Errorf("%+v %v", ti, err)
+	}
+}
+
+func accountJSON(id int, key, status string) string {
+	return `{"self":"https://api.eu.tempo.io/4/accounts/` + strconv.Itoa(id) + `","id":` + strconv.Itoa(id) + `,"key":"` + key +
+		`","name":"Account ` + key + `","status":"` + status + `","global":false}`
+}
+
+func TestAccountsFromProjectLinksOpenOnly(t *testing.T) {
+	foreign, fl := fakeHost(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{}`) })
+	c, _, tl := twoHosts(t, jiraWithAccountField(t, issueWithAccount), func(r rec, w http.ResponseWriter) {
+		switch r.Path {
+		case "/4/account-links/project/10015":
+			// the account.self URLs point elsewhere: they are parsed for the id, never requested
+			links := strings.ReplaceAll(raw(t, "t_acct_links"), "https://api.tempo.io", foreign.URL)
+			io.WriteString(w, links)
+		case "/4/accounts/5209":
+			io.WriteString(w, accountJSON(5209, acctKey1, "OPEN"))
+		case "/4/accounts/2976":
+			io.WriteString(w, accountJSON(2976, "0000000009", "CLOSED"))
+		case "/4/accounts/5182":
+			io.WriteString(w, accountJSON(5182, "0000000003", "OPEN"))
+		default:
+			t.Errorf("unexpected Tempo request %s", r.Path)
+			w.WriteHeader(404)
+		}
+	})
+	ti, err := c.TempoIssue("ACM-10003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accts, err := c.Accounts(ti)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range accts {
+		got = append(got, a.Key+":"+strconv.FormatBool(a.Selected))
+	}
+	if want := []string{"0000000003:false", "1000000001:true"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("accounts %v, want %v", got, want)
+	}
+	if len(fl.reqs) != 0 {
+		t.Errorf("self URL requested: %v", fl.paths())
+	}
+	n := len(tl.reqs)
+	if _, err := c.Accounts(ti); err != nil { // linked accounts are cached for the run
+		t.Fatal(err)
+	}
+	if extra := len(tl.reqs) - n; extra != 2 { // links again, and only the closed account again
+		t.Errorf("%d extra requests", extra)
+	}
+}
+
+func TestAccountsAppendsTheIssuesOwnWhenNotLinked(t *testing.T) {
+	c, _, _ := twoHosts(t, nil, serve(map[string]string{
+		"GET /4/account-links/project/10015": `{"metadata":{"count":1},"results":[{"account":{"self":"https://api.eu.tempo.io/4/accounts/5182"}},{"account":{"self":"https://api.eu.tempo.io/4/accounts/abc"}}]}`,
+		"GET /4/accounts/5182":               accountJSON(5182, "0000000003", "OPEN"),
+	}))
+	own := &client.Account{Key: "OWN", Name: "Own", Selected: true}
+	accts, err := c.Accounts(client.TempoIssue{ProjectID: "10015", Own: own})
+	if err != nil || len(accts) != 2 || accts[0].Key != "0000000003" || accts[1].Key != "OWN" || !accts[1].Selected {
+		t.Errorf("%+v %v", accts, err)
+	}
+}
+
+func TestTempoErrorBodiesAndMissingToken(t *testing.T) {
+	c, _, _ := twoHosts(t, nil, func(r rec, w http.ResponseWriter) {
+		w.WriteHeader(400)
+		io.WriteString(w, raw(t, "t_appr"))
+	})
+	_, err := c.Approval(me, "2026-12-09")
+	if err == nil || !strings.Contains(err.Error(), "tempo: HTTP 400") {
+		t.Errorf("err = %v", err)
+	}
+	jira := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("Jira got %s", r.URL.Path) }))
+	defer jira.Close()
+	nc, _ := client.New(&config.Config{URL: jira.URL, APIURL: jira.URL, Email: "a@x", Token: "t"})
+	if err := nc.RequireTempo(); err == nil || !strings.HasPrefix(err.Error(), "no Tempo token configured") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := nc.SearchWorklogs(client.WorklogQuery{AuthorIDs: []string{me}}); err == nil || !strings.HasPrefix(err.Error(), "no Tempo token configured") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestAccountsLeavesOutAClosedOwnAccount(t *testing.T) {
+	// the field's own copy says OPEN, Tempo says CLOSED: Tempo wins
+	c, _, _ := twoHosts(t, jiraWithAccountField(t, issueWithAccount), serve(map[string]string{
+		"GET /4/accounts/5209":               accountJSON(5209, acctKey1, "CLOSED"),
+		"GET /4/account-links/project/10015": `{"results":[{"account":{"self":"https://x/4/accounts/5182"}}]}`,
+		"GET /4/accounts/5182":               accountJSON(5182, "0000000003", "OPEN"),
+	}))
+	ti, err := c.TempoIssue("ACM-10003")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accts, err := c.Accounts(ti)
+	if err != nil || len(accts) != 1 || accts[0].Key != "0000000003" || accts[0].Selected {
+		t.Fatalf("%+v %v", accts, err)
+	}
+	if !c.IsClosedAccount(acctKey1) || c.IsClosedAccount("0000000003") {
+		t.Error("closed accounts not tracked")
 	}
 }

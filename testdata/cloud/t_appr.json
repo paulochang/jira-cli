@@ -1,0 +1,7 @@
+{
+  "errors": [
+    {
+      "message": "This is not a valid period. Did you mean from '2026-11-30' to '2026-12-06'?"
+    }
+  ]
+}

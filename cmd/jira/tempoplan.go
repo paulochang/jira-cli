@@ -26,7 +26,8 @@ type planEntry struct {
 	Start    string   `json:"start,omitempty"` // HH:MM
 	Billable *float64 `json:"billable,omitempty"`
 
-	src string // where Account came from (flag, last-used, issue default); not part of the JSON
+	issueID int64  // numeric issue id, when known; duplicates are matched on it first
+	src     string // where Account came from (flag, last-used, issue default); not part of the JSON
 }
 
 // hours is a duration in whole seconds, or the placeholder "fill".
@@ -176,20 +177,13 @@ type dayResult struct {
 
 const fillSkipNote = "fill skipped: an entry with the same issue and comment exists"
 
-func startedDate(w client.Worklog) string {
-	if len(w.Started) < 10 {
-		return w.Started
-	}
-	return w.Started[:10]
-}
-
 // planDay applies the guards to the entries of one day: duplicates, cap,
 // fill, then warnings.
 func planDay(in dayInput, entries []planEntry) (dayResult, error) {
 	res := dayResult{Date: in.Date, Cap: in.Cap}
 	var existing []client.Worklog
 	for _, w := range in.Existing {
-		if startedDate(w) == in.Date {
+		if w.StartDate == in.Date {
 			existing = append(existing, w)
 			res.Logged += w.Seconds
 		}
@@ -232,7 +226,7 @@ func planDay(in dayInput, entries []planEntry) (dayResult, error) {
 		var hit *client.Worklog
 		for i := range existing {
 			w := &existing[i]
-			if w.Issue.Key == e.Issue && normComment(e.Issue, w.Comment) == nc &&
+			if sameIssue(w, e) && normComment(e.Issue, w.Comment) == nc &&
 				(e.Hours.Fill || w.Seconds == e.Hours.Seconds) {
 				hit = w
 				break
@@ -293,6 +287,15 @@ func planDay(in dayInput, entries []planEntry) (dayResult, error) {
 		}
 	}
 	return res, nil
+}
+
+// sameIssue matches a worklog to an entry by numeric issue id when both have
+// one (the key of a worklog can be unknown, or the issue renamed), else by key.
+func sameIssue(w *client.Worklog, e planEntry) bool {
+	if w.IssueID != 0 && e.issueID != 0 {
+		return w.IssueID == e.issueID
+	}
+	return w.Issue.Key == e.Issue
 }
 
 func containsStr(l []string, s string) bool {

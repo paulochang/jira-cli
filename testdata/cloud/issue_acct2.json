@@ -1,0 +1,26 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "239165",
+  "self": "https://example.atlassian.net/rest/api/2/issue/239165",
+  "key": "ACM-10003",
+  "fields": {
+    "summary": "Issue summary 1",
+    "customfield_10079": {
+      "id": 5209,
+      "value": "Account 1",
+      "optionProperties": {
+        "name": "Account 1",
+        "id": 5209,
+        "status": "OPEN",
+        "global": false,
+        "key": "1000000001",
+        "customer": {
+          "name": "Customer 1",
+          "key": "1234312",
+          "id": 103
+        },
+        "category": {}
+      }
+    }
+  }
+}

@@ -1,15 +1,18 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/paulochang/jira-cli/internal/client"
 	"github.com/paulochang/jira-cli/internal/config"
 )
 
 // A capability is a group of commands and the Jira permission it needs.
-// Jira Server tokens have no scopes of their own: a PAT can do whatever its
-// user can, so these are the user's permissions.
+// mypermissions reports the user's permissions, not the token's scopes: a
+// scoped API token can show "yes" here and still fail with "scope does not
+// match" (see the agile row, which is probed directly).
 type capability struct {
 	Name     string `json:"name"`
 	Commands string `json:"commands"`
@@ -20,7 +23,7 @@ type capability struct {
 
 func capabilities() []capability {
 	return []capability{
-		{Name: "read issues, projects, boards, sprints", Commands: "issue list/view/fields, project/board/sprint list", perm: "BROWSE_PROJECTS"},
+		{Name: "read issues, projects", Commands: "issue list/view/fields, project list", perm: "BROWSE_PROJECTS"},
 		{Name: "create issues", Commands: "issue create", perm: "CREATE_ISSUES"},
 		{Name: "comment", Commands: "issue comment", perm: "ADD_COMMENTS"},
 		{Name: "transition", Commands: "issue transition --to", perm: "TRANSITION_ISSUES"},
@@ -33,14 +36,50 @@ func capabilities() []capability {
 	}
 }
 
+// agileStatus is the result of one read of the Jira Software (agile) API.
+type agileStatus struct {
+	Allowed bool   `json:"allowed"`
+	Reason  string `json:"reason,omitempty"` // "token scope" when the token lacks the Jira Software scopes
+	Error   string `json:"error,omitempty"`
+}
+
+func (a agileStatus) text() string {
+	switch {
+	case a.Allowed:
+		return "yes"
+	case a.Reason != "":
+		return "no (" + a.Reason + ")"
+	}
+	return "no (" + a.Error + ")"
+}
+
+type tempoStatus struct {
+	Configured bool   `json:"configured"`
+	OK         bool   `json:"ok"`
+	Error      string `json:"error,omitempty"`
+}
+
+func (t tempoStatus) text() string {
+	switch {
+	case t.OK:
+		return "ok"
+	case !t.Configured:
+		return "not configured"
+	}
+	return t.Error
+}
+
 // cmdCheck verifies the credentials and reports what they allow, using only
-// reads. --url and --token-stdin check a token before `login` saves it.
+// reads. --url, --email and --token-stdin (or --tempo-token-stdin) check
+// credentials before `login` saves them.
 func cmdCheck(args []string) error {
 	fs, c := newFlags("check")
 	fs.Lookup("json").Usage = "print compact JSON (not pruned, so \"allowed\":false is kept)"
 	project := fs.String("project", "", "check permissions in this project (key)")
-	url := fs.String("url", "", "Jira base URL (default: the configured one)")
-	tokenStdin := fs.Bool("token-stdin", false, "check the token read from stdin instead of the saved credentials")
+	url := fs.String("url", "", "Jira site URL (default: the configured one)")
+	email := fs.String("email", "", "Atlassian account email (default: the configured one)")
+	tokenStdin := fs.Bool("token-stdin", false, "check the Jira token read from stdin instead of the saved one")
+	tempoStdin := fs.Bool("tempo-token-stdin", false, "check the Tempo token read from stdin instead of the saved one")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -48,21 +87,34 @@ func cmdCheck(args []string) error {
 	if len(pos) > 0 {
 		return usageError("check: unexpected argument " + pos[0])
 	}
+	if *tokenStdin && *tempoStdin {
+		return usageError("check: --token-stdin and --tempo-token-stdin both read stdin; use one per run")
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 	if u := strings.TrimRight(strings.TrimSpace(*url), "/"); u != "" {
-		if !config.SameServer(cfg.URL, u) { // saved credentials belong to the saved server
-			cfg.Token, cfg.Username, cfg.Password = "", "", ""
+		if !config.SameServer(cfg.URL, u) { // saved credentials belong to the saved site
+			cfg.Token, cfg.Email, cfg.TempoToken, cfg.APIURL = "", "", "", ""
 		}
 		cfg.URL = u
 	}
+	if e := strings.TrimSpace(*email); e != "" {
+		cfg.Email = e
+	}
 	if *tokenStdin {
-		if cfg.Token, err = readTokenStdin(); err != nil {
+		if cfg.Token, err = readTokenStdin("--token-stdin"); err != nil {
 			return err
 		}
-		cfg.Username, cfg.Password = "", ""
+	}
+	if *tempoStdin {
+		if cfg.TempoToken, err = readTokenStdin("--tempo-token-stdin"); err != nil {
+			return err
+		}
+	}
+	if *url != "" || *email != "" || *tokenStdin {
+		cfg.APIURL = "" // a route found for other credentials may not fit these
 	}
 	cl, err := c.clientFor(cfg)
 	if err != nil {
@@ -83,13 +135,31 @@ func cmdCheck(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, tempoErr := cl.WorkAttributeID()
+	agile := agileStatus{Allowed: true}
+	if _, err := cl.Boards("", "", 1); err != nil {
+		agile = agileStatus{Error: err.Error()}
+		var ce *client.Error
+		if errors.As(err, &ce) && ce.Status == 401 && strings.Contains(ce.Error(), "scope") {
+			agile = agileStatus{Reason: "token scope"}
+		}
+	}
+	tempo := tempoStatus{Configured: cl.HasTempoToken(), OK: true}
+	var tempoErr error
+	if tempoErr = cl.DoTempo("GET", "/work-attributes", nil, nil, nil); tempoErr != nil {
+		tempo.OK, tempo.Error = false, tempoErr.Error()
+	}
 	for i, cp := range caps {
 		caps[i].Allowed = (cp.perm == "" || have[cp.perm]) && (!cp.tempo || tempoErr == nil)
 	}
+	route := "site"
+	if cl.Gateway() {
+		route = "gateway"
+	}
+	who := str(me, "displayName")
 	if c.json {
-		out := map[string]any{"user": str(me, "name"), "displayName": str(me, "displayName"),
-			"server": cfg.URL, "project": *project, "capabilities": caps}
+		out := map[string]any{"user": who, "displayName": who, "accountId": str(me, "accountId"),
+			"server": cfg.URL, "route": map[string]any{"type": route, "url": cl.JiraBase()},
+			"project": *project, "capabilities": caps, "agile": agile, "tempo": tempo}
 		if tempoErr != nil {
 			out["tempoError"] = tempoErr.Error()
 		}
@@ -100,7 +170,7 @@ func cmdCheck(args []string) error {
 		fmt.Println(s)
 		return nil
 	}
-	fmt.Printf("user: %s (%s)\nserver: %s\n", str(me, "name"), str(me, "displayName"), cfg.URL)
+	fmt.Printf("site: %s\nroute: %s %s\nuser: %s (%s)\n", cfg.URL, route, cl.JiraBase(), who, str(me, "accountId"))
 	if *project != "" {
 		fmt.Println("project: " + *project)
 	} else {
@@ -113,9 +183,9 @@ func cmdCheck(args []string) error {
 		}
 		fmt.Printf("%s\t%s\t%s\n", ok, cp.Name, cp.Commands)
 	}
-	if tempoErr != nil {
-		fmt.Println("tempo: " + tempoErr.Error())
-	}
+	fmt.Println("board/sprint: " + agile.text())
+	fmt.Println("tempo: " + tempo.text())
+	fmt.Println("note: permissions are the user's, not the token's scopes; a scoped token can still fail with \"scope does not match\"")
 	fmt.Println("note: Tempo also checks the period and account when you log time")
 	return nil
 }

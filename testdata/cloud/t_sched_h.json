@@ -1,0 +1,53 @@
+{
+  "self": "https://api.tempo.io/4/user-schedule/557058:00000000-0000-0000-0000-000000000001?from=2026-12-24&to=2026-12-27",
+  "metadata": {
+    "count": 4
+  },
+  "results": [
+    {
+      "date": "2026-12-24",
+      "requiredSeconds": 0,
+      "type": "HOLIDAY",
+      "holiday": {
+        "self": "https://api.tempo.io/4/holiday-schemes/26/holidays/207",
+        "id": 207,
+        "schemeId": 26,
+        "type": "FIXED",
+        "name": "Company Christmas Eve",
+        "description": "Short placeholder text",
+        "durationSeconds": 86400,
+        "date": "1970-12-24"
+      }
+    },
+    {
+      "date": "2026-12-25",
+      "requiredSeconds": 0,
+      "type": "HOLIDAY",
+      "holiday": {
+        "self": "https://api.tempo.io/4/holiday-schemes/26/holidays/208",
+        "id": 208,
+        "schemeId": 26,
+        "type": "FIXED",
+        "name": "1. Weihnachtstag",
+        "description": "Short placeholder text",
+        "durationSeconds": 86400,
+        "date": "1970-12-25"
+      }
+    },
+    {
+      "date": "2026-12-26",
+      "requiredSeconds": 0,
+      "type": "HOLIDAY_AND_NON_WORKING_DAY",
+      "holiday": {
+        "self": "https://api.tempo.io/4/holiday-schemes/26/holidays/209",
+        "id": 209,
+        "schemeId": 26,
+        "type": "FIXED",
+        "name": "2. Weihnachtstag",
+        "description": "Short placeholder text",
+        "durationSeconds": 86400,
+        "date": "1970-12-26"
+      }
+    }
+  ]
+}

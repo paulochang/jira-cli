@@ -1,0 +1,13 @@
+{
+  "allowLoggingOnClosedAccount": false,
+  "approvalPeriod": "WEEK",
+  "approvalWeekStart": 1,
+  "maxHoursPerDayPerUser": 16,
+  "numberOfDaysAllowedIntoFuture": 180,
+  "remainingEstimateOptional": true,
+  "weekStart": 7,
+  "worklogDescriptionOptional": true,
+  "planApprovalEnabled": true,
+  "startAndEndTimesEnabled": false,
+  "startAndEndTimesForPlanningEnabled": true
+}

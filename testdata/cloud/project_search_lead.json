@@ -1,0 +1,84 @@
+{
+  "self": "https://example.atlassian.net/rest/api/2/project/search?expand=lead&maxResults=2&startAt=0",
+  "nextPage": "https://example.atlassian.net/rest/api/2/project/search?expand=lead&maxResults=2&startAt=2",
+  "maxResults": 2,
+  "startAt": 0,
+  "total": 213,
+  "isLast": false,
+  "values": [
+    {
+      "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+      "self": "https://example.atlassian.net/rest/api/2/project/10185",
+      "id": "10185",
+      "key": "PRJA",
+      "lead": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000007",
+        "accountId": "557058:00000000-0000-0000-0000-000000000007",
+        "accountType": "atlassian",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 7",
+        "active": true
+      },
+      "name": "Project 5",
+      "avatarUrls": {
+        "48x48": "https://example.atlassian.net/avatar",
+        "24x24": "https://example.atlassian.net/avatar",
+        "16x16": "https://example.atlassian.net/avatar",
+        "32x32": "https://example.atlassian.net/avatar"
+      },
+      "projectCategory": {
+        "self": "https://example.atlassian.net/rest/api/2/projectCategory/10000",
+        "id": "10000",
+        "name": "Customers",
+        "description": "Short placeholder text"
+      },
+      "projectTypeKey": "software",
+      "simplified": false,
+      "style": "classic",
+      "isPrivate": false,
+      "properties": {}
+    },
+    {
+      "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+      "self": "https://example.atlassian.net/rest/api/2/project/10029",
+      "id": "10029",
+      "key": "PRJB",
+      "lead": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000008",
+        "accountId": "557058:00000000-0000-0000-0000-000000000008",
+        "accountType": "atlassian",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 8",
+        "active": false
+      },
+      "name": "Project 6",
+      "avatarUrls": {
+        "48x48": "https://example.atlassian.net/avatar",
+        "24x24": "https://example.atlassian.net/avatar",
+        "16x16": "https://example.atlassian.net/avatar",
+        "32x32": "https://example.atlassian.net/avatar"
+      },
+      "projectCategory": {
+        "self": "https://example.atlassian.net/rest/api/2/projectCategory/10000",
+        "id": "10000",
+        "name": "Customers",
+        "description": "Short placeholder text"
+      },
+      "projectTypeKey": "software",
+      "simplified": false,
+      "style": "classic",
+      "isPrivate": false,
+      "properties": {}
+    }
+  ]
+}

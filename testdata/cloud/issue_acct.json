@@ -1,0 +1,9 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "239284",
+  "self": "https://example.atlassian.net/rest/api/2/issue/239284",
+  "key": "ACM-10005",
+  "fields": {
+    "customfield_10079": null
+  }
+}

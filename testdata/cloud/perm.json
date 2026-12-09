@@ -1,0 +1,60 @@
+{
+  "permissions": {
+    "BROWSE_PROJECTS": {
+      "id": "10",
+      "key": "BROWSE_PROJECTS",
+      "name": "Browse Projects",
+      "type": "PROJECT",
+      "description": "Short placeholder text",
+      "havePermission": true
+    },
+    "CREATE_ATTACHMENTS": {
+      "id": "19",
+      "key": "CREATE_ATTACHMENTS",
+      "name": "Create Attachments",
+      "type": "PROJECT",
+      "description": "Short placeholder text",
+      "havePermission": true
+    },
+    "TRANSITION_ISSUES": {
+      "id": "46",
+      "key": "TRANSITION_ISSUES",
+      "name": "Transition Issues",
+      "type": "PROJECT",
+      "description": "Short placeholder text",
+      "havePermission": true
+    },
+    "CREATE_ISSUES": {
+      "id": "11",
+      "key": "CREATE_ISSUES",
+      "name": "Create Issues",
+      "type": "PROJECT",
+      "description": "Short placeholder text",
+      "havePermission": true
+    },
+    "WORK_ON_ISSUES": {
+      "id": "20",
+      "key": "WORK_ON_ISSUES",
+      "name": "Work On Issues",
+      "type": "PROJECT",
+      "description": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+      "havePermission": true
+    },
+    "ADD_COMMENTS": {
+      "id": "15",
+      "key": "ADD_COMMENTS",
+      "name": "Add Comments",
+      "type": "PROJECT",
+      "description": "Short placeholder text",
+      "havePermission": true
+    },
+    "ASSIGN_ISSUES": {
+      "id": "13",
+      "key": "ASSIGN_ISSUES",
+      "name": "Assign Issues",
+      "type": "PROJECT",
+      "description": "Short placeholder text",
+      "havePermission": true
+    }
+  }
+}

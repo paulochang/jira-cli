@@ -12,7 +12,7 @@ import (
 const h1 = 3600
 
 func wl(id int, date, issue, comment string, secs int) client.Worklog {
-	w := client.Worklog{ID: id, Started: date + " 09:00:00.000", Seconds: secs, Comment: comment}
+	w := client.Worklog{ID: id, StartDate: date, StartTime: "09:00:00", Seconds: secs, Comment: comment}
 	w.Issue.Key = issue
 	return w
 }

@@ -1,0 +1,74 @@
+[
+  {
+    "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+    "self": "https://example.atlassian.net/rest/api/2/project/10001",
+    "id": "10001",
+    "key": "CUSTA",
+    "name": "Project 2",
+    "avatarUrls": {
+      "48x48": "https://example.atlassian.net/avatar",
+      "24x24": "https://example.atlassian.net/avatar",
+      "16x16": "https://example.atlassian.net/avatar",
+      "32x32": "https://example.atlassian.net/avatar"
+    },
+    "projectCategory": {
+      "self": "https://example.atlassian.net/rest/api/2/projectCategory/10000",
+      "id": "10000",
+      "name": "Customers",
+      "description": "Short placeholder text"
+    },
+    "projectTypeKey": "software",
+    "simplified": false,
+    "style": "classic",
+    "isPrivate": false,
+    "properties": {}
+  },
+  {
+    "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+    "self": "https://example.atlassian.net/rest/api/2/project/10002",
+    "id": "10002",
+    "key": "Text 1",
+    "name": "Project 3",
+    "avatarUrls": {
+      "48x48": "https://example.atlassian.net/avatar",
+      "24x24": "https://example.atlassian.net/avatar",
+      "16x16": "https://example.atlassian.net/avatar",
+      "32x32": "https://example.atlassian.net/avatar"
+    },
+    "projectCategory": {
+      "self": "https://example.atlassian.net/rest/api/2/projectCategory/10001",
+      "id": "10001",
+      "name": "Text 2",
+      "description": "Short placeholder text"
+    },
+    "projectTypeKey": "software",
+    "simplified": false,
+    "style": "classic",
+    "isPrivate": false,
+    "properties": {}
+  },
+  {
+    "expand": "description,lead,issueTypes,url,projectKeys,permissions,insight",
+    "self": "https://example.atlassian.net/rest/api/2/project/10003",
+    "id": "10003",
+    "key": "CUSTB",
+    "name": "Project 4",
+    "avatarUrls": {
+      "48x48": "https://example.atlassian.net/avatar",
+      "24x24": "https://example.atlassian.net/avatar",
+      "16x16": "https://example.atlassian.net/avatar",
+      "32x32": "https://example.atlassian.net/avatar"
+    },
+    "projectCategory": {
+      "self": "https://example.atlassian.net/rest/api/2/projectCategory/10000",
+      "id": "10000",
+      "name": "Customers",
+      "description": "Short placeholder text"
+    },
+    "projectTypeKey": "software",
+    "simplified": false,
+    "style": "classic",
+    "isPrivate": false,
+    "properties": {}
+  }
+]

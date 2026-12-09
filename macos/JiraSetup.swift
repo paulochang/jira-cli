@@ -1,4 +1,4 @@
-// Jira Setup: paste a personal access token, check it, save it; add the jira-cli
+// Jira Setup: enter the Atlassian email, a Jira API token and a Tempo API token, check them, save them; add the jira-cli
 // plugin to Claude Code. All logic is in the jira CLI (`check --json`, then `login`)
 // and the claude CLI (`plugin ... --json`); this only shows the result.
 import SwiftUI
@@ -7,8 +7,10 @@ let jira = "/usr/local/bin/jira"
 /// The plugin's directory marketplace, installed by the .pkg (scripts/package-macos.sh).
 let pluginMarketplaceDir = "/usr/local/share/jira-cli/claude-plugin"
 let pluginID = "jira-cli@jira-cli-marketplace" // marketplace name: PLUGIN_MARKETPLACE in the script
-let server = "https://jira.example.com"
-let tokensPage = URL(string: server + "/secure/ViewProfile.jspa?selectedTab=com.atlassian.pats.pats-plugin:jira-user-personal-access-tokens")!
+let server = "https://example.atlassian.net"
+let tokensPage = URL(string: "https://id.atlassian.com/manage-profile/security/api-tokens")!
+// Tempo -> Settings -> API Integration on the site (link not verified).
+let tempoTokensPage = URL(string: server + "/plugins/servlet/ac/io.tempo.jira/tempo-app#!/configuration/api-integration")!
 
 @main struct JiraSetup: App {
     @NSApplicationDelegateAdaptor(QuitOnClose.self) var delegate
@@ -25,13 +27,21 @@ class QuitOnClose: NSObject, NSApplicationDelegate {
 /// The output of `jira check --json`.
 struct Check: Decodable {
     struct Capability: Decodable, Hashable { let name, commands: String; let allowed: Bool }
-    let user, displayName: String
+    struct Route: Decodable { let type, url: String }
+    struct Agile: Decodable { let allowed: Bool; let reason, error: String? }
+    struct Tempo: Decodable { let configured, ok: Bool; let error: String? }
+    let user, displayName, accountId, server: String
     let capabilities: [Capability]
     let tempoError: String?
+    let route: Route
+    let agile: Agile
+    let tempo: Tempo
 }
 
 struct Setup: View {
+    @State private var email = ""
     @State private var token = ""
+    @State private var tempoToken = ""
     @State private var check: Check?
     @State private var message: (ok: Bool, text: String)?
     @State private var busy = false
@@ -52,13 +62,23 @@ struct Setup: View {
                 }.padding(.vertical, 4)
             }
             Section {
-                SecureField("Personal access token", text: $token, prompt: Text("Paste your token"))
+                TextField("Atlassian email", text: $email, prompt: Text("you@example.com"))
+                    .textContentType(.emailAddress).onSubmit(verify)
+                SecureField("Jira API token", text: $token, prompt: Text("Paste your token"))
                     .onSubmit(verify)
                 HStack {
-                    Link("Create a token in Jira", destination: tokensPage).font(.callout)
+                    Link("Create a Jira API token", destination: tokensPage).font(.callout)
+                    Spacer()
+                }
+                Text("A classic API token is recommended. Scoped tokens also work, but need the Jira Software read scopes for boards and sprints.")
+                    .font(.caption).foregroundStyle(.secondary)
+                SecureField("Tempo API token", text: $tempoToken, prompt: Text("Paste your Tempo token"))
+                    .onSubmit(verify)
+                HStack {
+                    Link("Open Tempo API Integration", destination: tempoTokensPage).font(.callout)
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
-                    Button(token.isEmpty ? "Verify" : "Save & Verify", action: verify)
+                    Button(token.isEmpty && tempoToken.isEmpty ? "Verify" : "Save & Verify", action: verify)
                         .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy)
                 }
             } footer: {
@@ -69,7 +89,10 @@ struct Setup: View {
             }
             if let c = check {
                 Section("Signed in") {
-                    LabeledContent(c.displayName, value: c.user)
+                    LabeledContent(c.displayName, value: c.accountId)
+                    LabeledContent("Route", value: "\(c.route.type): \(c.route.url)")
+                    LabeledContent("Boards and sprints", value: c.agile.allowed ? "yes" : "no (\(c.agile.reason ?? c.agile.error ?? "unavailable"))")
+                    LabeledContent("Tempo", value: c.tempo.ok ? "ok" : (c.tempo.configured ? (c.tempo.error ?? "failed") : "not configured"))
                 }
             }
             ClaudePlugin()
@@ -108,20 +131,37 @@ struct Setup: View {
     }
 
     func verify() {
+        let e = email.trimmingCharacters(in: .whitespacesAndNewlines)
         let t = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tt = tempoToken.trimmingCharacters(in: .whitespacesAndNewlines)
         busy = true
         Task {
             defer { busy = false }
             do {
+                var saved: [String] = []
                 // Check a new token before saving it, so a typo never replaces a working one.
-                check = try await runCheck(t.isEmpty ? [] : ["--url", server, "--token-stdin"], t)
                 if !t.isEmpty {
-                    let r = await run(jira, ["login", "--url", server, "--token-stdin"], t)
+                    if e.isEmpty { throw Failure("Enter your Atlassian email with the Jira API token.") }
+                    check = try await runCheck(["--url", server, "--email", e, "--token-stdin"], t)
+                    let r = await run(jira, ["login", "--url", server, "--email", e, "--token-stdin"], t)
                     guard r.ok else { throw Failure(r.err) }
                     token = ""
-                    message = (true, "Token saved in your Keychain.")
+                    saved.append("Jira token")
+                }
+                if !tt.isEmpty {
+                    check = try await runCheck(["--tempo-token-stdin"], tt)
+                    if let c = check, !c.tempo.ok { throw Failure(c.tempo.error ?? "The Tempo token was rejected.") }
+                    let r = await run(jira, ["login", "--tempo-token-stdin"], tt)
+                    guard r.ok else { throw Failure(r.err) }
+                    tempoToken = ""
+                    saved.append("Tempo token")
+                }
+                if saved.isEmpty {
+                    check = try await runCheck([])
+                    message = (true, "The saved login works.")
                 } else {
-                    message = (true, "The saved token works.")
+                    check = try await runCheck([]) // show the saved state
+                    message = (true, saved.joined(separator: " and ") + " saved in your Keychain.")
                 }
             } catch {
                 check = nil

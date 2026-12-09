@@ -1,0 +1,77 @@
+{
+  "expand": "transitions",
+  "transitions": [
+    {
+      "id": "571",
+      "name": "Put back to open",
+      "to": {
+        "self": "https://example.atlassian.net/rest/api/2/status/1",
+        "description": "Short placeholder text",
+        "iconUrl": "https://example.atlassian.net/images/icons/statuses/open.png",
+        "name": "Open",
+        "id": "1",
+        "statusCategory": {
+          "self": "https://example.atlassian.net/rest/api/2/statuscategory/2",
+          "id": 2,
+          "key": "new",
+          "colorName": "blue-gray",
+          "name": "To Do"
+        }
+      },
+      "hasScreen": true,
+      "isGlobal": false,
+      "isInitial": false,
+      "isAvailable": true,
+      "isConditional": false,
+      "isLooped": false
+    },
+    {
+      "id": "591",
+      "name": "Start development",
+      "to": {
+        "self": "https://example.atlassian.net/rest/api/2/status/10006",
+        "description": "Short placeholder text",
+        "iconUrl": "https://example.atlassian.net/images/icons/statuses/generic.png",
+        "name": "In Development",
+        "id": "10006",
+        "statusCategory": {
+          "self": "https://example.atlassian.net/rest/api/2/statuscategory/4",
+          "id": 4,
+          "key": "indeterminate",
+          "colorName": "yellow",
+          "name": "In Progress"
+        }
+      },
+      "hasScreen": false,
+      "isGlobal": false,
+      "isInitial": false,
+      "isAvailable": true,
+      "isConditional": false,
+      "isLooped": false
+    },
+    {
+      "id": "611",
+      "name": "Reject defect",
+      "to": {
+        "self": "https://example.atlassian.net/rest/api/2/status/10030",
+        "description": "Short placeholder text",
+        "iconUrl": "https://example.atlassian.net/images/icons/statuses/generic.png",
+        "name": "Rejected",
+        "id": "10030",
+        "statusCategory": {
+          "self": "https://example.atlassian.net/rest/api/2/statuscategory/3",
+          "id": 3,
+          "key": "done",
+          "colorName": "green",
+          "name": "Done"
+        }
+      },
+      "hasScreen": true,
+      "isGlobal": false,
+      "isInitial": false,
+      "isAvailable": true,
+      "isConditional": false,
+      "isLooped": false
+    }
+  ]
+}

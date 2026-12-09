@@ -2,19 +2,30 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/paulochang/jira-cli/internal/client"
 )
 
-// checkServer fakes the three reads `check` makes. Every permission is
-// granted except those in denied; tempoOK=false makes Tempo answer 404.
-func checkServer(denied map[string]bool, tempoOK bool) func(c call, w http.ResponseWriter) {
+// checkServer fakes the reads `check` makes on Jira. Every permission is
+// granted except those in denied; agile is "ok", "scope" (401 scope error) or
+// "error" (500).
+func checkServer(denied map[string]bool, agile string) func(c call, w http.ResponseWriter) {
 	return func(c call, w http.ResponseWriter) {
 		switch c.Path {
 		case "/rest/api/2/myself":
-			json.NewEncoder(w).Encode(map[string]any{"name": "jdoe", "displayName": "J Doe"})
+			json.NewEncoder(w).Encode(map[string]any{"accountId": "acc-1", "displayName": "J Doe"})
 		case "/rest/api/2/mypermissions":
+			if !strings.Contains(c.RawQuery, "permissions=") {
+				w.WriteHeader(400)
+				io.WriteString(w, `{"code":400,"message":"The 'permissions' query parameter is required."}`)
+				return
+			}
 			perms := map[string]any{}
 			for _, cp := range capabilities() {
 				if cp.perm != "" {
@@ -22,25 +33,50 @@ func checkServer(denied map[string]bool, tempoOK bool) func(c call, w http.Respo
 				}
 			}
 			json.NewEncoder(w).Encode(map[string]any{"permissions": perms})
-		case "/rest/tempo-core/1/work-attribute":
-			if !tempoOK {
-				w.WriteHeader(404)
-				w.Write([]byte(`{"errorMessages":["not found"]}`))
-				return
+		case "/rest/agile/1.0/board":
+			switch agile {
+			case "scope":
+				w.WriteHeader(401)
+				io.WriteString(w, `{"code":401,"message":"Unauthorized; scope does not match"}`)
+			case "error":
+				w.WriteHeader(500)
+			default:
+				io.WriteString(w, `{"values":[{"id":1}],"isLast":true}`)
 			}
-			w.Write([]byte(`[{"id":7,"key":"_Contract_"}]`))
 		default:
 			w.WriteHeader(500)
 		}
 	}
 }
 
+// tempoFake serves /work-attributes (status 200 or 401) and records the calls.
+func cloudTempoFake(t *testing.T, status int) *[]call {
+	t.Helper()
+	var calls []call
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, call{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone()})
+		if status != 200 {
+			w.WriteHeader(status)
+			io.WriteString(w, `{"errors":[{"message":"Token is invalid"}]}`)
+			return
+		}
+		io.WriteString(w, `{"results":[{"key":"_Contract_","type":"ACCOUNT"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	seedTempoURL, seedTempoToken = srv.URL+"/4", "tempo-tok"
+	t.Cleanup(func() { seedTempoURL, seedTempoToken = "", "" })
+	return &calls
+}
+
 func TestCheckOutput(t *testing.T) {
-	out, calls, err := runCLI(t, checkServer(map[string]bool{"CREATE_ISSUES": true}, true), "check", "--project", "ACM")
+	tcalls := cloudTempoFake(t, 200)
+	out, calls, err := runCLI(t, checkServer(map[string]bool{"CREATE_ISSUES": true}, "ok"), "check", "--project", "ACM")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"user: jdoe (J Doe)\n", "project: ACM\n", "yes\tread issues", "no\tcreate issues\tissue create\n", "yes\tTempo: log work\ttempo log\n"} {
+	for _, want := range []string{"site: http://127.0.0.1", "route: site http://127.0.0.1", "user: J Doe (acc-1)\n", "project: ACM\n",
+		"yes\tread issues, projects", "no\tcreate issues\tissue create\n", "yes\tTempo: log work\ttempo log\n",
+		"board/sprint: yes\n", "tempo: ok\n", "note: permissions are the user's, not the token's scopes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}
@@ -52,42 +88,158 @@ func TestCheckOutput(t *testing.T) {
 		if c.Path == "/rest/api/2/mypermissions" && !strings.Contains(c.RawQuery, "projectKey=ACM") {
 			t.Errorf("mypermissions query = %q", c.RawQuery)
 		}
+		if c.Path == "/rest/agile/1.0/board" && !strings.Contains(c.RawQuery, "maxResults=1") {
+			t.Errorf("board query = %q", c.RawQuery)
+		}
+	}
+	if len(*tcalls) != 1 || (*tcalls)[0].Path != "/4/work-attributes" || (*tcalls)[0].Header.Get("Authorization") != "Bearer tempo-tok" {
+		t.Errorf("tempo calls = %+v", *tcalls)
 	}
 }
 
-func TestCheckTempoUnavailable(t *testing.T) {
-	out, _, err := runCLI(t, checkServer(nil, false), "check")
+func TestCheckAlwaysSendsThePermissionsParameter(t *testing.T) {
+	_, calls, err := runCLI(t, checkServer(nil, "ok"), "check")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "no\tTempo: log work") || !strings.Contains(out, "yes\tcomment") || !strings.Contains(out, "tempo: ") {
-		t.Errorf("stdout:\n%s", out)
-	}
-	if !strings.Contains(out, "project: none given") {
-		t.Errorf("stdout:\n%s", out)
-	}
-}
-
-func TestCheckJSONKeepsDenied(t *testing.T) {
-	out, _, err := runCLI(t, checkServer(map[string]bool{"ASSIGN_ISSUES": true}, true), "check", "--json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// macos/JiraSetup.swift decodes these fields; keep them stable.
-	for _, want := range []string{`{"name":"assign","commands":"issue assign","allowed":false}`, `"user":"jdoe"`, `"displayName":"J Doe"`, `"capabilities":[`} {
-		if !strings.Contains(out, want) {
-			t.Errorf("stdout lacks %s: %s", want, out)
+	for _, c := range calls {
+		if c.Path == "/rest/api/2/mypermissions" && !strings.Contains(c.RawQuery, "BROWSE_PROJECTS") {
+			t.Errorf("mypermissions query = %q", c.RawQuery)
 		}
 	}
 }
 
-func TestCheckTokenStdinUsesThatToken(t *testing.T) {
-	withStdin(t, "candidate\n")
-	_, calls, err := runCLI(t, checkServer(nil, true), "check", "--token-stdin")
+func TestCheckAgileScopeError(t *testing.T) {
+	out, _, err := runCLI(t, checkServer(nil, "scope"), "check")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) == 0 || calls[0].Header.Get("Authorization") != "Bearer candidate" {
+	// The user's permissions are fine; the token's scopes are what is missing.
+	if !strings.Contains(out, "board/sprint: no (token scope)\n") || !strings.Contains(out, "yes\tcomment") {
+		t.Errorf("stdout:\n%s", out)
+	}
+	out, _, _ = runCLI(t, checkServer(nil, "error"), "check")
+	if !strings.Contains(out, "board/sprint: no (jira: HTTP 500") {
+		t.Errorf("stdout:\n%s", out)
+	}
+}
+
+func TestCheckTempoNotConfigured(t *testing.T) {
+	out, calls, err := runCLI(t, checkServer(nil, "ok"), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "tempo: not configured\n") || !strings.Contains(out, "no\tTempo: log work") ||
+		!strings.Contains(out, "yes\tcomment") || !strings.Contains(out, "project: none given") {
+		t.Errorf("stdout:\n%s", out)
+	}
+	for _, c := range calls {
+		if strings.Contains(c.Path, "work-attributes") {
+			t.Errorf("Tempo request reached the Jira host: %s", c.Path)
+		}
+	}
+}
+
+func TestCheckTempoRejectsTheToken(t *testing.T) {
+	cloudTempoFake(t, 401)
+	out, _, err := runCLI(t, checkServer(nil, "ok"), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "tempo: tempo: HTTP 401: unauthorized (check token/credentials): Token is invalid\n") || !strings.Contains(out, "no\tTempo: log work") {
+		t.Errorf("stdout:\n%s", out)
+	}
+}
+
+func TestCheckJSONShape(t *testing.T) {
+	cloudTempoFake(t, 200)
+	out, _, err := runCLI(t, checkServer(map[string]bool{"ASSIGN_ISSUES": true}, "scope"), "check", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// macos/JiraSetup.swift decodes these fields; keep them stable.
+	for _, want := range []string{`{"name":"assign","commands":"issue assign","allowed":false}`, `"user":"J Doe"`, `"displayName":"J Doe"`,
+		`"accountId":"acc-1"`, `"capabilities":[`, `"route":{"type":"site","url":"http://127.0.0.1`,
+		`"agile":{"allowed":false,"reason":"token scope"}`, `"tempo":{"configured":true,"ok":true}`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %s: %s", want, out)
+		}
+	}
+	var v struct {
+		Server string `json:"server"`
+		Route  struct{ Type, URL string }
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.Route.URL != v.Server || v.Route.Type != "site" {
+		t.Errorf("decode: %v %+v", err, v)
+	}
+	seedTempoURL, seedTempoToken = "", ""
+	out, _, _ = runCLI(t, checkServer(nil, "ok"), "check", "--json")
+	if !strings.Contains(out, `"tempo":{"configured":false,"ok":false,"error":"no Tempo token configured`) || !strings.Contains(out, `"agile":{"allowed":true}`) {
+		t.Errorf("no tempo token: %s", out)
+	}
+}
+
+func TestCheckTokenStdinAndEmailUseThose(t *testing.T) {
+	withStdin(t, "candidate\n")
+	_, calls, err := runCLI(t, checkServer(nil, "ok"), "check", "--token-stdin", "--email", "other@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) == 0 || calls[0].Header.Get("Authorization") != basicAuth("other@example.com", "candidate") {
 		t.Errorf("calls = %+v", calls)
+	}
+}
+
+func TestCheckTempoTokenStdinChecksThatToken(t *testing.T) {
+	tcalls := cloudTempoFake(t, 200)
+	seedTempoToken = "" // only the stdin token exists
+	withStdin(t, "candidate\n")
+	out, _, err := runCLI(t, checkServer(nil, "ok"), "check", "--tempo-token-stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*tcalls) != 1 || (*tcalls)[0].Header.Get("Authorization") != "Bearer candidate" || !strings.Contains(out, "tempo: ok") {
+		t.Errorf("tempo calls = %+v\n%s", *tcalls, out)
+	}
+}
+
+func TestCheckStdinFlagsAreExclusive(t *testing.T) {
+	withStdin(t, "x\n")
+	_, calls, err := runCLI(t, checkServer(nil, "ok"), "check", "--token-stdin", "--tempo-token-stdin")
+	if !errors.As(err, new(usageError)) || len(calls) != 0 {
+		t.Errorf("err = %v, calls = %d", err, len(calls))
+	}
+}
+
+// Saved or environment credentials belong to the configured site.
+func TestCheckOtherURLDoesNotGetSavedCredentials(t *testing.T) {
+	_, calls, err := runCLI(t, checkServer(nil, "ok"), "check", "--url", "https://other.example.com")
+	if err == nil || !strings.Contains(err.Error(), "no credentials configured") || len(calls) != 0 {
+		t.Errorf("err = %v, calls = %d", err, len(calls))
+	}
+}
+
+func TestCheckResolvesTheGatewayAndReportsIt(t *testing.T) {
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/ex/jira/cid-9")
+		checkServer(nil, "ok")(call{Path: path, RawQuery: r.URL.RawQuery}, w)
+	}))
+	t.Cleanup(gw.Close)
+	old := client.GatewayBase
+	client.GatewayBase = gw.URL + "/ex/jira"
+	t.Cleanup(func() { client.GatewayBase = old })
+	withStdin(t, "scoped\n")
+	out, _, err := runCLI(t, func(c call, w http.ResponseWriter) {
+		if c.Path == "/_edge/tenant_info" {
+			io.WriteString(w, `{"cloudId":"cid-9"}`)
+			return
+		}
+		w.WriteHeader(401)
+	}, "check", "--token-stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "route: gateway "+gw.URL+"/ex/jira/cid-9\n") {
+		t.Errorf("stdout:\n%s", out)
 	}
 }

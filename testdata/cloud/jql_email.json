@@ -1,0 +1,15 @@
+{
+  "issues": [
+    {
+      "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+      "id": "454104",
+      "self": "https://example.atlassian.net/rest/api/2/issue/454104",
+      "key": "PROJ-4692",
+      "fields": {
+        "summary": "Issue summary 7"
+      }
+    }
+  ],
+  "nextPageToken": "page-token-1",
+  "isLast": false
+}

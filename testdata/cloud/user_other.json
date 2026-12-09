@@ -1,0 +1,25 @@
+{
+  "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000003",
+  "accountId": "557058:00000000-0000-0000-0000-000000000003",
+  "accountType": "atlassian",
+  "emailAddress": "user3@example.com",
+  "avatarUrls": {
+    "48x48": "https://example.atlassian.net/avatar",
+    "24x24": "https://example.atlassian.net/avatar",
+    "16x16": "https://example.atlassian.net/avatar",
+    "32x32": "https://example.atlassian.net/avatar"
+  },
+  "displayName": "User 3",
+  "active": true,
+  "timeZone": "Europe/Bucharest",
+  "locale": "en_GB",
+  "groups": {
+    "size": 19,
+    "items": []
+  },
+  "applicationRoles": {
+    "size": 1,
+    "items": []
+  },
+  "expand": "groups,applicationRoles"
+}

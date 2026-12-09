@@ -1,0 +1,23 @@
+{
+  "self": "https://api.tempo.io/4/user-schedule?from=2026-12-01&to=2026-12-03",
+  "metadata": {
+    "count": 3
+  },
+  "results": [
+    {
+      "date": "2026-12-01",
+      "requiredSeconds": 28800,
+      "type": "WORKING_DAY"
+    },
+    {
+      "date": "2026-12-02",
+      "requiredSeconds": 28800,
+      "type": "WORKING_DAY"
+    },
+    {
+      "date": "2026-12-03",
+      "requiredSeconds": 28800,
+      "type": "WORKING_DAY"
+    }
+  ]
+}

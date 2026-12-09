@@ -67,7 +67,8 @@ func TestFlat(t *testing.T) {
 		{float64(9170004), "9170004"},
 		{map[string]any{"name": "Open", "id": "1"}, "Open"},
 		{map[string]any{"displayName": "Alice", "name": "alice.example"}, "Alice"}, // not user-shaped
-		{map[string]any{"displayName": "Alice", "name": "alice.example", "emailAddress": "p@x"}, "alice.example"},
+		{map[string]any{"displayName": "Alice", "accountId": "557058:p", "emailAddress": "p@x"}, "Alice"},
+		{map[string]any{"displayName": "Alice", "accountId": "557058:p"}, "Alice"},
 		{[]any{map[string]any{"name": "9.8.0"}, map[string]any{"name": "9.9.0"}, nil}, "9.8.0,9.9.0"},
 		{[]any{}, ""},
 		{map[string]any{"x": 1.0}, `{"x":1}`},

@@ -1,6 +1,7 @@
 package client_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -43,29 +46,45 @@ func newServer(t *testing.T, h func(r rec, w http.ResponseWriter)) (*client.Clie
 		h(r, w)
 	}))
 	t.Cleanup(srv.Close)
-	c, err := client.New(&config.Config{URL: srv.URL, Token: "tok"})
+	c, err := client.New(&config.Config{URL: srv.URL, APIURL: srv.URL, Email: "me@example.com", Token: "tok"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return c, &reqs
 }
 
-func TestSearchPaginationAndLimit(t *testing.T) {
-	const total = 250
-	handler := func(r rec, w http.ResponseWriter) {
+// searchServer serves total issues, perPage at most per request, as the
+// token-paged search/jql: tokens are "t<offset>", the last page has no token
+// and isLast:true, and there is no total.
+func searchServer(t *testing.T, total int) func(r rec, w http.ResponseWriter) {
+	return func(r rec, w http.ResponseWriter) {
 		// Runs on the server goroutine: report with Errorf, never Fatalf.
-		var b struct{ StartAt, MaxResults int }
+		var b struct {
+			MaxResults    int
+			NextPageToken string
+		}
 		if err := json.Unmarshal(r.Body, &b); err != nil {
 			t.Errorf("body not JSON: %v: %q", err, r.Body)
 			return
 		}
-		start, max := b.StartAt, b.MaxResults
-		var issues []map[string]any
-		for i := start; i < start+max && i < total; i++ {
-			issues = append(issues, map[string]any{"key": "P-" + string(rune('A'+i%26)), "id": "1"})
+		start := 0
+		if b.NextPageToken != "" {
+			start, _ = strconv.Atoi(strings.TrimPrefix(b.NextPageToken, "t"))
 		}
-		json.NewEncoder(w).Encode(map[string]any{"startAt": start, "maxResults": max, "total": total, "issues": issues})
+		issues := []map[string]any{}
+		for i := start; i < start+b.MaxResults && i < total; i++ {
+			issues = append(issues, map[string]any{"key": fmt.Sprintf("P-%d", i+1), "id": "1"})
+		}
+		resp := map[string]any{"issues": issues, "isLast": start+b.MaxResults >= total}
+		if start+b.MaxResults < total {
+			resp["nextPageToken"] = fmt.Sprintf("t%d", start+b.MaxResults)
+		}
+		json.NewEncoder(w).Encode(resp)
 	}
+}
+
+func TestSearchTokenPaginationAndLimit(t *testing.T) {
+	handler := searchServer(t, 250)
 
 	t.Run("all", func(t *testing.T) {
 		c, reqs := newServer(t, handler)
@@ -73,72 +92,136 @@ func TestSearchPaginationAndLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(res.Issues) != total || res.Total != total {
-			t.Fatalf("got %d issues total %d", len(res.Issues), res.Total)
+		if len(res.Issues) != 250 || res.More || res.Issues[249].Key != "P-250" {
+			t.Fatalf("got %d issues, more %v", len(res.Issues), res.More)
 		}
-		// The combined result must not claim a page window it doesn't have.
+		// The combined result must not claim a total or a page window.
 		out, _ := json.Marshal(res)
-		if strings.Contains(string(out), "maxResults") || strings.Contains(string(out), "startAt") {
-			t.Errorf("combined result carries page fields: %s", out)
+		for _, k := range []string{"maxResults", "startAt", "total", "nextPageToken", "isLast", "more"} {
+			if strings.Contains(string(out), k) {
+				t.Errorf("combined result carries %s: %s", k, out)
+			}
 		}
 		if len(*reqs) != 3 {
 			t.Fatalf("want 3 requests, got %d", len(*reqs))
 		}
 		for i, r := range *reqs {
-			if r.Method != "POST" || r.Path != "/rest/api/2/search" {
-				t.Errorf("req %d: %s %s", i, r.Method, r.Path)
+			if r.Method != "POST" || r.Path != "/rest/api/2/search/jql" || r.RawQuery != "" {
+				t.Errorf("req %d: %s %s?%s", i, r.Method, r.Path, r.RawQuery)
 			}
 			if ct := r.Header.Get("Content-Type"); ct != "application/json" {
 				t.Errorf("content-type %q", ct)
 			}
 			b := r.json(t)
-			if b["jql"] != "project = P" || int(b["startAt"].(float64)) != i*100 {
+			if b["jql"] != "project = P" || b["maxResults"] != float64(100) || !reflect.DeepEqual(b["fields"], []any{"summary", "status"}) {
 				t.Errorf("req %d body %v", i, b)
 			}
-			if !reflect.DeepEqual(b["fields"], []any{"summary", "status"}) {
-				t.Errorf("fields %v", b["fields"])
+			// the first request has no token, later ones carry the previous page's
+			if tok, has := b["nextPageToken"]; (i == 0) == has || (has && tok != fmt.Sprintf("t%d", i*100)) {
+				t.Errorf("req %d nextPageToken %v (%v)", i, tok, has)
 			}
-		}
-		if m := int((*reqs)[2].json(t)["maxResults"].(float64)); m != 100 {
-			t.Errorf("maxResults %d", m)
+			if _, has := b["startAt"]; has {
+				t.Errorf("req %d sends startAt", i)
+			}
 		}
 	})
 
 	t.Run("limit", func(t *testing.T) {
 		c, reqs := newServer(t, handler)
-		res, err := c.Search("x", nil, 130)
+		res, err := c.Search("x", []string{"summary"}, 130)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(res.Issues) != 130 || len(*reqs) != 2 {
-			t.Fatalf("issues %d reqs %d", len(res.Issues), len(*reqs))
+		if len(res.Issues) != 130 || len(*reqs) != 2 || !res.More {
+			t.Fatalf("issues %d reqs %d more %v", len(res.Issues), len(*reqs), res.More)
 		}
 		b := (*reqs)[1].json(t)
-		if int(b["startAt"].(float64)) != 100 || int(b["maxResults"].(float64)) != 30 {
+		if b["nextPageToken"] != "t100" || b["maxResults"] != float64(30) {
 			t.Errorf("second page body %v", b)
 		}
 	})
 
 	t.Run("small limit single page", func(t *testing.T) {
 		c, reqs := newServer(t, handler)
-		res, err := c.Search("x", nil, 5)
+		res, err := c.Search("x", []string{"summary"}, 5)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(res.Issues) != 5 || len(*reqs) != 1 || int((*reqs)[0].json(t)["maxResults"].(float64)) != 5 {
+		if len(res.Issues) != 5 || len(*reqs) != 1 || (*reqs)[0].json(t)["maxResults"] != float64(5) || !res.More {
 			t.Fatalf("issues %d reqs %d", len(res.Issues), len(*reqs))
+		}
+	})
+
+	t.Run("limit equal to the total is not more", func(t *testing.T) {
+		c, _ := newServer(t, searchServer(t, 5))
+		res, err := c.Search("x", []string{"summary"}, 5)
+		if err != nil || len(res.Issues) != 5 || res.More {
+			t.Fatalf("err %v issues %d more %v", err, len(res.Issues), res.More)
 		}
 	})
 
 	t.Run("empty page stops", func(t *testing.T) {
 		c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
-			io.WriteString(w, `{"total":500,"issues":[]}`)
+			io.WriteString(w, `{"issues":[],"isLast":false,"nextPageToken":"x"}`)
 		})
-		res, err := c.Search("x", nil, 0)
+		res, err := c.Search("x", []string{"summary"}, 0)
 		if err != nil || len(res.Issues) != 0 || len(*reqs) != 1 {
 			t.Fatalf("err %v issues %d reqs %d", err, len(res.Issues), len(*reqs))
 		}
+		if out, _ := json.Marshal(res); string(out) != `{"issues":[]}` {
+			t.Errorf("empty result marshals as %s", out)
+		}
 	})
+
+	t.Run("missing token ends the loop", func(t *testing.T) {
+		c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"issues":[{"key":"A-1"}],"isLast":false}`) })
+		res, err := c.Search("x", []string{"summary"}, 0)
+		if err != nil || len(res.Issues) != 1 || len(*reqs) != 1 {
+			t.Fatalf("err %v issues %d reqs %d", err, len(res.Issues), len(*reqs))
+		}
+	})
+}
+
+func TestSearchCloudFixturePages(t *testing.T) {
+	p1, p2 := readFixture(t, "search1"), readFixture(t, "search2")
+	var token string
+	json.Unmarshal(p1["nextPageToken"], &token)
+	p2["isLast"] = json.RawMessage("true") // the fixture is a middle page; end it here
+	delete(p2, "nextPageToken")
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		if r.json(t)["nextPageToken"] == nil {
+			json.NewEncoder(w).Encode(p1)
+			return
+		}
+		json.NewEncoder(w).Encode(p2)
+	})
+	res, err := c.Search("assignee = currentUser()", []string{"summary", "status", "assignee"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Issues) != 4 || len(*reqs) != 2 || res.Issues[0].Key != "ACM-10005" || res.Issues[2].Key != "ACM-10010" {
+		t.Fatalf("issues = %+v", res.Issues)
+	}
+	if got := (*reqs)[1].json(t)["nextPageToken"]; got != token {
+		t.Errorf("second request token %v, want the first page's", got)
+	}
+	if as, _ := res.Issues[0].Fields["assignee"].(map[string]any); as["accountId"] != "557058:00000000-0000-0000-0000-000000000001" {
+		t.Errorf("assignee = %v", res.Issues[0].Fields["assignee"])
+	}
+}
+
+// readFixture loads a sanitised live Cloud response as raw per-key values.
+func readFixture(t *testing.T, name string) map[string]json.RawMessage {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "cloud", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func TestTransitionByName(t *testing.T) {
@@ -230,7 +313,7 @@ func TestCreateIssueBody(t *testing.T) {
 		io.WriteString(w, `{"id":"1","key":"ABC-9"}`)
 	})
 	out, err := c.CreateIssue(client.CreateParams{
-		Project: "ABC", Type: "Bug", Summary: "boom", Description: "h1. hi", Assignee: "jdoe", Labels: []string{"a", "b"},
+		Project: "ABC", Type: "Bug", Summary: "boom", Description: "h1. hi", Assignee: "557058:abc", Labels: []string{"a", "b"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +330,7 @@ func TestCreateIssueBody(t *testing.T) {
 		"issuetype":   map[string]any{"name": "Bug"},
 		"summary":     "boom",
 		"description": "h1. hi",
-		"assignee":    map[string]any{"name": "jdoe"},
+		"assignee":    map[string]any{"accountId": "557058:abc"},
 		"labels":      []any{"a", "b"},
 	}}
 	if got := r.json(t); !reflect.DeepEqual(got, want) {
@@ -269,10 +352,13 @@ func TestCreateIssueBody(t *testing.T) {
 
 func TestAssign(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { w.WriteHeader(204) })
-	if err := c.Assign("ABC-1", "jdoe"); err != nil {
+	if err := c.Assign("ABC-1", "557058:abc"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Assign("ABC-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Assign("ABC-1", "-1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range *reqs {
@@ -280,11 +366,14 @@ func TestAssign(t *testing.T) {
 			t.Errorf("%s %s", r.Method, r.Path)
 		}
 	}
-	if got := string((*reqs)[0].Body); got != `{"name":"jdoe"}` {
+	if got := string((*reqs)[0].Body); got != `{"accountId":"557058:abc"}` {
 		t.Errorf("assign body %s", got)
 	}
-	if got := string((*reqs)[1].Body); got != `{"name":null}` {
+	if got := string((*reqs)[1].Body); got != `{"accountId":null}` {
 		t.Errorf("unassign body %s", got)
+	}
+	if got := string((*reqs)[2].Body); got != `{"accountId":"-1"}` {
+		t.Errorf("automatic assignee body %s", got)
 	}
 }
 
@@ -296,31 +385,29 @@ func TestAuthHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c, _ := client.New(&config.Config{URL: srv.URL, Token: "sekret", Username: "u", Password: "p"})
+	// Jira is always Basic email:token, never Bearer.
+	c, _ := client.New(&config.Config{URL: srv.URL, Email: "alice@example.com", Token: "sekret"})
 	if _, err := c.Myself(); err != nil {
 		t.Fatal(err)
 	}
-	if a := got.Get("Authorization"); a != "Bearer sekret" {
-		t.Errorf("auth %q", a)
+	if a, want := got.Get("Authorization"), "Basic "+base64.StdEncoding.EncodeToString([]byte("alice@example.com:sekret")); a != want {
+		t.Errorf("auth %q, want %q", a, want)
 	}
 	if got.Get("Accept") != "application/json" {
 		t.Errorf("accept %q", got.Get("Accept"))
 	}
 
-	c, _ = client.New(&config.Config{URL: srv.URL, Username: "alice", Password: "pw"})
-	if _, err := c.Myself(); err != nil {
-		t.Fatal(err)
+	for name, cfg := range map[string]config.Config{
+		"no credentials": {URL: srv.URL, Email: "a@x"},
+		"no URL":         {Email: "a@x", Token: "x"},
+		"no email":       {URL: srv.URL, Token: "x"},
+	} {
+		if _, err := client.New(&cfg); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
 	}
-	// base64("alice:pw")
-	if a := got.Get("Authorization"); a != "Basic YWxpY2U6cHc=" {
-		t.Errorf("auth %q", a)
-	}
-
-	if _, err := client.New(&config.Config{URL: srv.URL}); err == nil {
-		t.Error("expected error without credentials")
-	}
-	if _, err := client.New(&config.Config{Token: "x"}); err == nil {
-		t.Error("expected error without URL")
+	if _, err := client.New(&config.Config{URL: srv.URL, Token: "x"}); err == nil || err.Error() != "no Jira email configured (set JIRA_EMAIL or run `jira login`)" {
+		t.Errorf("no email: %v", err)
 	}
 }
 
@@ -352,7 +439,7 @@ func TestAttach(t *testing.T) {
 		io.WriteString(w, `[]`)
 	}))
 	defer srv.Close()
-	c, _ := client.New(&config.Config{URL: srv.URL, Token: "t"})
+	c, _ := client.New(&config.Config{URL: srv.URL, APIURL: srv.URL, Email: "a@x", Token: "t"})
 	if err := c.Attach("ABC-1", "/tmp/some/dir/log.txt", strings.NewReader("hello"), 5); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +452,7 @@ func TestAttach(t *testing.T) {
 	if !strings.HasPrefix(hdr.Get("Content-Type"), "multipart/form-data; boundary=") {
 		t.Errorf("content-type %q", hdr.Get("Content-Type"))
 	}
-	if hdr.Get("Authorization") != "Bearer t" {
+	if !strings.HasPrefix(hdr.Get("Authorization"), "Basic ") {
 		t.Errorf("auth %q", hdr.Get("Authorization"))
 	}
 	if field != "file" || filename != "log.txt" || content != "hello" {
@@ -399,7 +486,7 @@ func TestUploadLargeExactLength(t *testing.T) {
 		io.WriteString(w, `[]`)
 	}))
 	defer srv.Close()
-	c, _ := client.New(&config.Config{URL: srv.URL, Token: "t"})
+	c, _ := client.New(&config.Config{URL: srv.URL, APIURL: srv.URL, Email: "a@x", Token: "t"})
 	if err := c.Attach("ABC-1", "big.bin", strings.NewReader(data), int64(len(data))); err != nil {
 		t.Fatal(err)
 	}
@@ -436,13 +523,14 @@ func TestErrorBodySummaries(t *testing.T) {
 	if got := status(func(w http.ResponseWriter) { w.WriteHeader(504); io.WriteString(w, html) }); got != "jira: HTTP 504: Gateway Timeout" {
 		t.Errorf("title: %q", got)
 	}
+	// The Server-only denied-reason header is no longer read.
 	got := status(func(w http.ResponseWriter) {
-		w.Header().Set("X-Authentication-Denied-Reason", "CAPTCHA_CHALLENGE; login-url=https://j/login")
+		w.Header().Set("X-Authentication-Denied-Reason", "CAPTCHA_CHALLENGE")
 		w.WriteHeader(401)
 		io.WriteString(w, html)
 	})
-	if !strings.Contains(got, "HTTP 401") || !strings.Contains(got, "CAPTCHA_CHALLENGE") || strings.Contains(got, "noise") {
-		t.Errorf("denied reason: %q", got)
+	if !strings.Contains(got, "HTTP 401") || strings.Contains(got, "CAPTCHA_CHALLENGE") || strings.Contains(got, "noise") {
+		t.Errorf("html 401: %q", got)
 	}
 	// multi-byte text cut at the limit must stay valid UTF-8
 	got = status(func(w http.ResponseWriter) { w.WriteHeader(500); io.WriteString(w, strings.Repeat("é", 300)) })
@@ -530,15 +618,48 @@ func TestCreateIssueExtraFields(t *testing.T) {
 }
 
 func TestProjectsLeadExpand(t *testing.T) {
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { w.Write([]byte(`[]`)) })
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { w.Write([]byte(`{"isLast":true,"values":[]}`)) })
 	if _, err := c.Projects(false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Projects(true, 0); err != nil {
 		t.Fatal(err)
 	}
-	if (*reqs)[0].RawQuery != "" || (*reqs)[1].RawQuery != "expand=lead" || (*reqs)[1].Path != "/rest/api/2/project" {
+	if (*reqs)[0].Path != "/rest/api/2/project/search" || (*reqs)[0].RawQuery != "maxResults=50&startAt=0" ||
+		(*reqs)[1].RawQuery != "expand=lead&maxResults=50&startAt=0" {
 		t.Fatalf("requests = %+v", *reqs)
+	}
+}
+
+func TestProjectsPageThroughStartAt(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		q, _ := url.ParseQuery(r.RawQuery)
+		if q.Get("startAt") == "0" {
+			w.Write([]byte(`{"startAt":0,"maxResults":2,"total":3,"isLast":false,"values":[{"key":"A"},{"key":"B"}]}`))
+			return
+		}
+		w.Write([]byte(`{"startAt":2,"maxResults":2,"total":3,"isLast":true,"values":[{"key":"C"}]}`))
+	})
+	got, err := c.Projects(true, 0)
+	if err != nil || len(got) != 3 || got[2]["key"] != "C" || len(*reqs) != 2 {
+		t.Fatalf("got %v err %v reqs %d", got, err, len(*reqs))
+	}
+	if q, _ := url.ParseQuery((*reqs)[1].RawQuery); q.Get("startAt") != "2" || q.Get("expand") != "lead" {
+		t.Errorf("second request %s", (*reqs)[1].RawQuery)
+	}
+}
+
+func TestProjectsFixture(t *testing.T) {
+	page := readFixture(t, "project_search_lead")
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Write([]byte(`{"isLast":true,"values":` + string(page["values"]) + `}`))
+	})
+	got, err := c.Projects(true, 0)
+	if err != nil || len(got) != 2 || got[0]["key"] != "PRJA" {
+		t.Fatalf("got %v err %v", got, err)
+	}
+	if lead, _ := got[0]["lead"].(map[string]any); lead["displayName"] != "User 7" {
+		t.Errorf("lead = %v", got[0]["lead"])
 	}
 }
 
@@ -570,11 +691,78 @@ func TestRedirectIsError(t *testing.T) {
 	}
 }
 
-func TestProjectsLimitTruncates(t *testing.T) {
-	c, _ := newServer(t, func(r rec, w http.ResponseWriter) { w.Write([]byte(`[{"key":"A"},{"key":"B"},{"key":"C"}]`)) })
+func TestProjectsLimitStopsPaging(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Write([]byte(`{"isLast":false,"values":[{"key":"A"},{"key":"B"},{"key":"C"}]}`))
+	})
 	got, err := c.Projects(false, 2)
-	if err != nil || len(got) != 2 || got[1]["key"] != "B" {
-		t.Fatalf("got %v err %v", got, err)
+	if err != nil || len(got) != 2 || got[1]["key"] != "B" || len(*reqs) != 1 {
+		t.Fatalf("got %v err %v reqs %d", got, err, len(*reqs))
+	}
+	if (*reqs)[0].RawQuery != "maxResults=2&startAt=0" {
+		t.Errorf("query %q", (*reqs)[0].RawQuery)
+	}
+}
+
+func TestCreateMetaCloudShapes(t *testing.T) {
+	// Cloud keeps the items under issueTypes/fields and has no isLast: paging ends at total.
+	types, fields := readFixture(t, "cm_types"), readFixture(t, "cm_type")
+	// the fixtures are trimmed to a few items but keep the live total: make it consistent
+	var fl, tl []json.RawMessage
+	json.Unmarshal(fields["fields"], &fl)
+	json.Unmarshal(types["issueTypes"], &tl)
+	fields["total"], types["total"] = json.RawMessage(strconv.Itoa(len(fl))), json.RawMessage(strconv.Itoa(len(tl)))
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		src := types
+		if strings.HasSuffix(r.Path, "/10001") {
+			src = fields
+		}
+		body, _ := json.Marshal(map[string]json.RawMessage{"startAt": src["startAt"], "total": src["total"], "issueTypes": src["issueTypes"], "fields": src["fields"]})
+		w.Write(body)
+	})
+	got, err := c.CreateMetaFields("ACM", "10001")
+	if err != nil || len(got) != len(fl) || got[0]["fieldId"] != "assignee" {
+		t.Fatalf("fields: len %d err %v", len(got), err)
+	}
+	if len(*reqs) != 1 {
+		t.Fatalf("total reached after one page, got %d requests", len(*reqs))
+	}
+	if ts, err := c.CreateMetaTypes("ACM"); err != nil || len(ts) != len(tl) || ts[0]["name"] != "Epic" || len(*reqs) != 2 {
+		t.Fatalf("types: %v err %v reqs %d", ts, err, len(*reqs))
+	}
+}
+
+func TestUserEndpoints(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		if r.Path == "/rest/api/2/user" {
+			io.WriteString(w, `{"accountId":"557058:x","displayName":"X"}`)
+			return
+		}
+		io.WriteString(w, `[{"accountId":"557058:x","displayName":"X","active":true}]`)
+	})
+	u, err := c.UserByAccountID("557058:x")
+	if err != nil || u["displayName"] != "X" {
+		t.Fatalf("%v %v", u, err)
+	}
+	if _, err := c.SearchUsers("Ann B"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AssignableUsers("ACM-1", "", "ann"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.AssignableUsers("", "ACM", "ann"); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct{ path, query string }{
+		{"/rest/api/2/user", "accountId=557058%3Ax"},
+		{"/rest/api/2/user/search", "query=Ann+B"},
+		{"/rest/api/2/user/assignable/search", "issueKey=ACM-1&query=ann"},
+		{"/rest/api/2/user/assignable/search", "project=ACM&query=ann"},
+	} {
+		r := (*reqs)[i]
+		if r.Method != "GET" || r.Path != want.path || r.RawQuery != want.query {
+			t.Errorf("req %d = %s %s?%s, want GET %s?%s", i, r.Method, r.Path, r.RawQuery, want.path, want.query)
+		}
 	}
 }
 
@@ -642,23 +830,22 @@ func TestPagedStopsOnEmptyPage(t *testing.T) {
 
 func TestUnauthorizedAlwaysHinted(t *testing.T) {
 	const hint = "unauthorized (check token/credentials)"
+	const scopeHint = "token lacks the scope for this API (recreate the API token with the needed scopes)"
 	cases := map[string]struct {
-		hdr, body string
-		want      string
+		body string
+		want string
 	}{
-		"sso html":   {"", "<html><head><title>Log in - Jira</title></head></html>", "jira: HTTP 401: " + hint + ": Log in - Jira"},
-		"basic fail": {"", "Basic Authentication Failure - Reason : AUTHENTICATED_FAILED", "jira: HTTP 401: " + hint + ": Basic Authentication Failure - Reason : AUTHENTICATED_FAILED"},
-		"denied":     {"CAPTCHA_CHALLENGE", "", "jira: HTTP 401: " + hint + ": CAPTCHA_CHALLENGE"},
-		"json":       {"", `{"errorMessages":["You are not logged in"]}`, "jira: HTTP 401: " + hint + ": You are not logged in"},
-		"fields":     {"", `{"errors":{"x":"y"}}`, "jira: HTTP 401: " + hint + "; x: y"},
-		"empty":      {"", "", "jira: HTTP 401: " + hint},
-		"has hint":   {"", `{"errorMessages":["bad (check token/credentials)"]}`, "jira: HTTP 401: bad (check token/credentials)"},
+		"sso html":   {"<html><head><title>Log in - Jira</title></head></html>", "jira: HTTP 401: " + hint + ": Log in - Jira"},
+		"basic fail": {"Basic Authentication Failure - Reason : AUTHENTICATED_FAILED", "jira: HTTP 401: " + hint + ": Basic Authentication Failure - Reason : AUTHENTICATED_FAILED"},
+		"cloud body": {`{"code":401,"message":"Client must be authenticated to access this resource."}`, "jira: HTTP 401: " + hint + ": Client must be authenticated to access this resource."},
+		"scope":      {`{"code":401,"message":"Unauthorized; scope does not match"}`, "jira: HTTP 401: " + scopeHint + ": Unauthorized; scope does not match"},
+		"json":       {`{"errorMessages":["You are not logged in"]}`, "jira: HTTP 401: " + hint + ": You are not logged in"},
+		"fields":     {`{"errors":{"x":"y"}}`, "jira: HTTP 401: " + hint + "; x: y"},
+		"empty":      {"", "jira: HTTP 401: " + hint},
+		"has hint":   {`{"errorMessages":["bad (check token/credentials)"]}`, "jira: HTTP 401: bad (check token/credentials)"},
 	}
 	for name, tc := range cases {
 		c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
-			if tc.hdr != "" {
-				w.Header().Set("X-Authentication-Denied-Reason", tc.hdr)
-			}
 			w.WriteHeader(401)
 			io.WriteString(w, tc.body)
 		})
@@ -691,8 +878,8 @@ func TestUploadWithoutNew(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	for name, c := range map[string]*client.Client{
-		"http set": {BaseURL: srv.URL, Token: "t", HTTP: srv.Client()},
-		"bare":     {BaseURL: srv.URL, Token: "t"},
+		"http set": {BaseURL: srv.URL, Email: "a@x", Token: "t", HTTP: srv.Client()},
+		"bare":     {BaseURL: srv.URL, Email: "a@x", Token: "t"},
 	} {
 		got = ""
 		if err := c.Upload("/x", "f.txt", strings.NewReader("abc"), 3); err != nil || got != "no-check" {
@@ -704,7 +891,7 @@ func TestUploadWithoutNew(t *testing.T) {
 		http.Redirect(w, r, "/elsewhere", http.StatusFound)
 	}))
 	t.Cleanup(redir.Close)
-	c := &client.Client{BaseURL: redir.URL, Token: "t", HTTP: redir.Client()}
+	c := &client.Client{BaseURL: redir.URL, Email: "a@x", Token: "t", HTTP: redir.Client()}
 	if err := c.Upload("/x", "f.txt", strings.NewReader("abc"), 3); err == nil || !strings.Contains(err.Error(), "/elsewhere") {
 		t.Errorf("redirect: %v", err)
 	}

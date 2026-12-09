@@ -1,0 +1,21 @@
+{
+  "self": "https://api.tempo.io/4/accounts/5209",
+  "key": "1000000001",
+  "id": 5209,
+  "name": "Account 4",
+  "status": "OPEN",
+  "global": false,
+  "lead": {
+    "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000013",
+    "accountId": "557058:00000000-0000-0000-0000-000000000013"
+  },
+  "customer": {
+    "self": "https://api.tempo.io/4/customers/103",
+    "key": "1234312",
+    "id": 103,
+    "name": "Customer 1"
+  },
+  "links": {
+    "self": "https://api.tempo.io/4/accounts/1000000001/links"
+  }
+}

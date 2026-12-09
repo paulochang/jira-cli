@@ -1,0 +1,121 @@
+{
+  "startAt": 0,
+  "maxResults": 100,
+  "total": 13,
+  "comments": [
+    {
+      "self": "https://example.atlassian.net/rest/api/2/issue/239284/comment/331567",
+      "id": "331567",
+      "author": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000003",
+        "accountId": "557058:00000000-0000-0000-0000-000000000003",
+        "emailAddress": "user3@example.com",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 3",
+        "active": true,
+        "timeZone": "Europe/Bucharest",
+        "accountType": "atlassian"
+      },
+      "body": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+      "updateAuthor": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000003",
+        "accountId": "557058:00000000-0000-0000-0000-000000000003",
+        "emailAddress": "user3@example.com",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 3",
+        "active": true,
+        "timeZone": "Europe/Bucharest",
+        "accountType": "atlassian"
+      },
+      "created": "2026-08-20T11:34:37.047+0300",
+      "updated": "2026-08-20T11:35:07.517+0300",
+      "jsdPublic": true
+    },
+    {
+      "self": "https://example.atlassian.net/rest/api/2/issue/239284/comment/331566",
+      "id": "331566",
+      "author": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+        "accountId": "557058:00000000-0000-0000-0000-000000000004",
+        "emailAddress": "user4@example.com",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 4",
+        "active": true,
+        "timeZone": "Europe/Bucharest",
+        "accountType": "atlassian"
+      },
+      "body": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+      "updateAuthor": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+        "accountId": "557058:00000000-0000-0000-0000-000000000004",
+        "emailAddress": "user4@example.com",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 4",
+        "active": true,
+        "timeZone": "Europe/Bucharest",
+        "accountType": "atlassian"
+      },
+      "created": "2026-10-13T17:54:47.033+0300",
+      "updated": "2026-10-13T17:54:47.033+0300",
+      "jsdPublic": true
+    },
+    {
+      "self": "https://example.atlassian.net/rest/api/2/issue/239284/comment/331565",
+      "id": "331565",
+      "author": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+        "accountId": "557058:00000000-0000-0000-0000-000000000004",
+        "emailAddress": "user4@example.com",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 4",
+        "active": true,
+        "timeZone": "Europe/Bucharest",
+        "accountType": "atlassian"
+      },
+      "body": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+      "updateAuthor": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+        "accountId": "557058:00000000-0000-0000-0000-000000000004",
+        "emailAddress": "user4@example.com",
+        "avatarUrls": {
+          "48x48": "https://example.atlassian.net/avatar",
+          "24x24": "https://example.atlassian.net/avatar",
+          "16x16": "https://example.atlassian.net/avatar",
+          "32x32": "https://example.atlassian.net/avatar"
+        },
+        "displayName": "User 4",
+        "active": true,
+        "timeZone": "Europe/Bucharest",
+        "accountType": "atlassian"
+      },
+      "created": "2026-10-13T18:31:30.878+0300",
+      "updated": "2026-10-14T17:01:25.672+0300",
+      "jsdPublic": true
+    }
+  ]
+}

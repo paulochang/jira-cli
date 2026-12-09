@@ -22,7 +22,7 @@ func (m memKeychain) Delete(s string) error { delete(m, s); return nil }
 
 func loadWith(t *testing.T, file string, kc KeychainStore, env map[string]string) *Config {
 	t.Helper()
-	for _, k := range []string{"JIRA_URL", "JIRA_TOKEN", "JIRA_USER", "JIRA_PASSWORD", "JIRA_CA_FILE", "JIRA_INSECURE"} {
+	for _, k := range []string{"JIRA_URL", "JIRA_API_URL", "JIRA_EMAIL", "JIRA_TOKEN", "TEMPO_TOKEN", "TEMPO_URL", "JIRA_CA_FILE", "JIRA_INSECURE"} {
 		t.Setenv(k, env[k])
 	}
 	p := filepath.Join(t.TempDir(), "config.json")
@@ -52,6 +52,28 @@ func TestLoadReadsKeychainToken(t *testing.T) {
 	// A JIRA_URL for another server must not get this server's token.
 	if c := loadWith(t, marked, kc, map[string]string{"JIRA_URL": "https://other.example.com"}); c.Token != "" {
 		t.Errorf("other server: token = %q", c.Token)
+	}
+}
+
+func TestLoadReadsTempoKeychainToken(t *testing.T) {
+	kc := memKeychain{"https://j.example.com": "kc-jira", "tempo:https://j.example.com": "kc-tempo"}
+	both := `{"url":"https://J.example.com/","token_in_keychain":true,"tempo_token_in_keychain":true}`
+	if c := loadWith(t, both, kc, nil); c.Token != "kc-jira" || c.TempoToken != "kc-tempo" {
+		t.Errorf("both: %q %q", c.Token, c.TempoToken)
+	}
+	// Each marker is independent.
+	onlyTempo := `{"url":"https://j.example.com","tempo_token_in_keychain":true}`
+	if c := loadWith(t, onlyTempo, kc, nil); c.Token != "" || c.TempoToken != "kc-tempo" {
+		t.Errorf("only tempo: %q %q", c.Token, c.TempoToken)
+	}
+	if c := loadWith(t, both, kc, map[string]string{"TEMPO_TOKEN": "env"}); c.TempoToken != "env" || c.Token != "kc-jira" {
+		t.Errorf("env tempo: %q %q", c.TempoToken, c.Token)
+	}
+	if c := loadWith(t, both, kc, map[string]string{"JIRA_URL": "https://other.example.com"}); c.Token != "" || c.TempoToken != "" {
+		t.Errorf("other site: %q %q", c.Token, c.TempoToken)
+	}
+	if got := TempoAccount("https://J.example.com:443/x"); got != "tempo:https://j.example.com" {
+		t.Errorf("TempoAccount = %q", got)
 	}
 }
 

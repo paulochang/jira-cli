@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a macOS installer for the jira CLI: a universal (arm64 + amd64)
 # binary in a .pkg that installs /usr/local/bin/jira and /Applications/Jira
-# Setup.app (macos/JiraSetup.swift: paste a token, check it, save it; install
+# Setup.app (macos/JiraSetup.swift: enter email and API tokens, check them, save them; install
 # the Claude Code plugin), opened after a double-click install
 # (macos/scripts/postinstall), plus the jira-cli skill as a Claude Code plugin
 # in /usr/local/share/jira-cli/claude-plugin. The .pkg is wrapped in a .dmg.
@@ -114,7 +114,7 @@ MKT="$BUILD/root/usr/local/share/jira-cli/claude-plugin"
 PLUGIN="$MKT/plugins/jira-cli"
 mkdir -p "$MKT/.claude-plugin" "$PLUGIN/.claude-plugin" "$PLUGIN/skills/jira-cli"
 cp skill/jira-cli/SKILL.md "$PLUGIN/skills/jira-cli/SKILL.md"
-DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on jira.example.com."
+DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on Jira Cloud (example.atlassian.net)."
 cat >"$MKT/.claude-plugin/marketplace.json" <<EOF
 {
   "name": "$PLUGIN_MARKETPLACE",
@@ -183,7 +183,7 @@ pkgbuild --root "$BUILD/root" --install-location / \
 echo "==> building $DMG"
 cp "$PKG" "$BUILD/dmg/Install jira $VERSION.pkg"
 cat >"$BUILD/dmg/README.txt" <<EOF
-jira $VERSION - command-line client for Jira (jira.example.com)
+jira $VERSION - command-line client for Jira Cloud and Tempo Cloud (example.atlassian.net)
 
 Install
   Double-click "Install jira $VERSION.pkg". It installs /usr/local/bin/jira
@@ -195,15 +195,21 @@ Install
   down, click "Open Anyway" next to the installer's name, and open it again.
 
 Set up
-  1. Create a personal access token in Jira: your avatar > Profile >
-     Personal Access Tokens > Create token.
-  2. In Jira Setup (in Applications; it opens after installing), paste the
-     token and click "Save & Verify". It checks the token, saves it in your
-     Keychain and lists what you can do with it. "Verify" (empty field)
-     checks the saved token again.
+  1. Create a Jira API token at
+     https://id.atlassian.com/manage-profile/security/api-tokens (a classic
+     token is recommended; scoped tokens also work, but need the Jira
+     Software read scopes for boards and sprints).
+     For Tempo, create a Tempo API token: Tempo > Settings > API Integration
+     on example.atlassian.net.
+  2. In Jira Setup (in Applications; it opens after installing), enter your
+     Atlassian email, the Jira API token and the Tempo API token, and click
+     "Save & Verify". It checks each token, saves it in your Keychain and
+     shows the connection route, boards/sprints and Tempo status and what you
+     can do. "Verify" (empty token fields) checks the saved login again.
 
      In Terminal instead:
-       jira login --url https://jira.example.com   (paste the token)
+       jira login --url https://example.atlassian.net --email you@example.com   (paste the Jira token)
+       jira login --tempo-token-stdin   (paste the Tempo token, then Ctrl-D)
        jira check
   3. jira help lists all commands.
   4. Using Claude Code? Click "Install" under Claude Code in Jira Setup. It
@@ -226,7 +232,7 @@ Uninstall
   sudo rm -rf /usr/local/share/jira-cli
   sudo rm -rf "/Applications/Jira Setup.app"
   sudo pkgutil --forget $PKG_ID
-  security delete-generic-password -s jira-cli
+  security delete-generic-password -s jira-cli   (run it twice: Jira and Tempo tokens)
   rm -rf ~/.config/jira-cli
 EOF
 hdiutil create -quiet -volname "jira $VERSION" -srcfolder "$BUILD/dmg" \

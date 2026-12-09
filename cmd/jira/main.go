@@ -1,4 +1,4 @@
-// Command jira is a small CLI for Jira Server/Data Center 9.x.
+// Command jira is a small CLI for Jira Cloud and Tempo Cloud.
 package main
 
 import (
@@ -13,39 +13,40 @@ import (
 	"github.com/paulochang/jira-cli/internal/config"
 )
 
-const usage = `jira - Jira Server CLI
+const usage = `jira - Jira Cloud and Tempo Cloud CLI
 
 Usage: jira <command> [flags]
 
 Commands:
-  login [--url U] [--token T | --token-stdin | --user N --password P]   save connection settings (macOS: token in the keychain)
-  check [--project KEY] [--url U] [--token-stdin]   verify the credentials and list what they allow
+  login [--url SITE] [--email E] [--token T | --token-stdin] [--tempo-token T | --tempo-token-stdin]   verify and save the Jira login and/or the Tempo token (macOS: tokens in the keychain)
+  check [--project KEY] [--url SITE] [--email E] [--token-stdin | --tempo-token-stdin]   verify the credentials, show the route and list what they allow
   me                            show the current user
   serverinfo                    show server information
   version                       show the CLI version and commit
   issue list --jql Q [--limit N] [--fields a,b,c]
   issue view KEY [--fields a,b,c]
   issue fields --project P [--type T] [--required]   (createmeta: types, or fields of a type)
-  issue create --project P --type T --summary S [--description D] [--assignee NAME] [--label L]... [--field ID=VALUE]...
+  issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]...
   issue comment KEY --body B
   issue transition KEY [--to NAME_OR_ID]   (lists transitions without --to)
-  issue assign KEY --user NAME | --unassign
+  issue assign KEY --user USER | --unassign
   issue attach KEY FILE
   project list [--lead] [--limit N]
   board list [--name S] [--project KEY] [--limit N]
   sprint list --board ID [--state active|future|closed] [--limit N]
   tempo list [--from D] [--to D] [--user U] [--issue KEY]...   (Tempo worklogs; default: this week)
   tempo day [--from D] [--to D] [--user U]   (per day: required, logged, remaining hours)
-  tempo period [--user U] [--date D]   (approval period and status)
-  tempo accounts KEY [--user U]   (accounts allowed for an issue; DEFAULT = issue account, LAST = last used in the past 365 days)
+  tempo period [--user U] [--date D]   (approval period containing D, default today; status OPEN, IN_REVIEW or APPROVED)
+  tempo accounts KEY [--user U]   (accounts allowed for an issue; DEFAULT = the issue's Account field, LAST = last used in the past 365 days)
   tempo log --issue KEY --date D --hours H|fill [--comment C] [--account A] [--start HH:MM] [--billable H] [--force] [--apply]
   tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
   tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (dry run unless --apply)
   tempo delete ID [--force] [--apply]   (dry run unless --apply)
 
+USER is me, an accountId, an email or (part of) a display name; an ambiguous name is an error that lists the candidates.
 All commands accept --json (pruned; not for check), --raw (JSON without pruning), --insecure and --ca-file.
 Run 'jira <command> -h' for its flags (e.g. jira issue list -h).
-Environment: JIRA_URL JIRA_TOKEN JIRA_USER JIRA_PASSWORD JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG
+Environment: JIRA_URL JIRA_EMAIL JIRA_TOKEN JIRA_API_URL TEMPO_TOKEN TEMPO_URL JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG
 `
 
 type usageError string
@@ -200,11 +201,11 @@ func run(args []string) error {
 		return cmdCheck(rest)
 	case "me":
 		return simple("me", rest, (*client.Client).Myself, func(m map[string]any) {
-			kv(m, "name", "displayName", "emailAddress")
+			kv(m, "accountId", "displayName", "emailAddress", "timeZone")
 		})
 	case "serverinfo":
 		return simple("serverinfo", rest, (*client.Client).ServerInfo, func(m map[string]any) {
-			kv(m, "version", "deploymentType", "baseUrl")
+			kv(m, "deploymentType", "version", "displayUrl")
 		})
 	case "issue":
 		return cmdIssue(rest)

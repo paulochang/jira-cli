@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,16 +12,18 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/paulochang/jira-cli/internal/client"
 	"github.com/paulochang/jira-cli/internal/config"
 )
 
 func cmdLogin(args []string) error {
 	fs, c := newFlags("login")
-	url := fs.String("url", "", "Jira base URL")
-	token := fs.String("token", "", "personal access token")
-	user := fs.String("user", "", "username (basic auth)")
-	pass := fs.String("password", "", "password (basic auth)")
-	tokenStdin := fs.Bool("token-stdin", false, "read the token from stdin (keeps it out of argv)")
+	url := fs.String("url", "", "Jira site URL, e.g. https://yourcompany.atlassian.net")
+	email := fs.String("email", "", "Atlassian account email")
+	token := fs.String("token", "", "Jira API token")
+	tokenStdin := fs.Bool("token-stdin", false, "read the Jira API token from stdin (keeps it out of argv)")
+	tempoToken := fs.String("tempo-token", "", "Tempo API token")
+	tempoStdin := fs.Bool("tempo-token-stdin", false, "read the Tempo API token from stdin")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -30,32 +31,45 @@ func cmdLogin(args []string) error {
 	if len(pos) > 0 {
 		return usageError("login takes no arguments, got " + strings.Join(pos, " "))
 	}
-	// Passwords are used verbatim: they may legitimately start or end with whitespace.
-	*url, *token, *user = strings.TrimSpace(*url), strings.TrimSpace(*token), strings.TrimSpace(*user)
+	*url, *email = strings.TrimSpace(*url), strings.TrimSpace(*email)
+	*token, *tempoToken = strings.TrimSpace(*token), strings.TrimSpace(*tempoToken)
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if *token != "" && (*user != "" || *pass != "") {
-		return usageError("login: --token cannot be combined with --user/--password")
+	switch {
+	case *tokenStdin && *tempoStdin:
+		return usageError("login: --token-stdin and --tempo-token-stdin both read stdin; use one per run")
+	case *tokenStdin && set["token"]:
+		return usageError("login: --token-stdin cannot be combined with --token")
+	case *tempoStdin && set["tempo-token"]:
+		return usageError("login: --tempo-token-stdin cannot be combined with --tempo-token")
 	}
+	stdinUsed := *tokenStdin || *tempoStdin
 	if *tokenStdin {
-		if *token != "" || *user != "" || *pass != "" {
-			return usageError("login: --token-stdin cannot be combined with --token/--user/--password")
-		}
-		if *token, err = readTokenStdin(); err != nil {
+		if *token, err = readTokenStdin("--token-stdin"); err != nil {
 			return err
 		}
+	}
+	if *tempoStdin {
+		if *tempoToken, err = readTokenStdin("--tempo-token-stdin"); err != nil {
+			return err
+		}
+	}
+	if (set["token"] && *token == "") || (set["tempo-token"] && *tempoToken == "") || (set["email"] && *email == "") || (set["url"] && *url == "") {
+		return usageError("login: an empty value was given for --url, --email or a token")
 	}
 	cfg, err := config.LoadFile()
 	if err != nil {
 		return err
 	}
 	in := bufio.NewReader(os.Stdin)
-	oldURL, oldInKeychain := cfg.URL, cfg.TokenInKeychain
+	oldURL, oldJiraKC, oldTempoKC := cfg.URL, cfg.TokenInKeychain, cfg.TempoTokenInKeychain
+	jiraTouched := *url != "" || *email != "" || *token != "" || set["insecure"] || set["ca-file"] || *tempoToken == ""
 	if *url != "" {
-		// Credentials saved for another server must never be sent to this one.
-		// The same goes for TLS settings made for the old server, unless passed again.
+		// Credentials saved for another site must never be sent to this one.
+		// The same goes for TLS settings made for the old site, unless passed again.
 		if cfg.URL != "" && !config.SameServer(cfg.URL, *url) {
-			cfg.Token, cfg.Username, cfg.Password, cfg.TokenInKeychain = "", "", "", false
+			cfg.Token, cfg.Email, cfg.APIURL, cfg.TempoToken = "", "", "", ""
+			cfg.TokenInKeychain, cfg.TempoTokenInKeychain = false, false
 			if !set["insecure"] {
 				cfg.Insecure = false
 			}
@@ -65,25 +79,10 @@ func cmdLogin(args []string) error {
 		}
 		cfg.URL = *url
 	}
-	if *pass != "" && *user == "" && cfg.Username == "" {
-		return usageError("login: --password needs --user (no username saved)")
-	}
-	// A token always wins over user/password, so supplying one kind of
-	// credential replaces the other instead of leaving it shadowed.
-	if *token != "" {
-		cfg.Token, cfg.Username, cfg.Password, cfg.TokenInKeychain = *token, "", "", false
-	}
-	if *user != "" || *pass != "" {
-		cfg.Token, cfg.TokenInKeychain = "", false
-		if *user != "" {
-			// A saved password belongs to the saved user only.
-			if *user != cfg.Username && *pass == "" {
-				cfg.Password = ""
-			}
-			cfg.Username = *user
-		}
-		if *pass != "" {
-			cfg.Password = *pass
+	if !jiraTouched {
+		// Tempo token alone: keep the saved site, email and Jira token, send nothing.
+		if cfg.URL == "" || cfg.Email == "" || (cfg.Token == "" && !cfg.TokenInKeychain) {
+			return usageError("login: no Jira login saved yet; give --url, --email and a token first")
 		}
 	}
 	if set["insecure"] {
@@ -103,87 +102,150 @@ func cmdLogin(args []string) error {
 		f.Close()
 		cfg.CAFile = abs
 	}
+	// ask prompts for a missing value; with stdin used by a -stdin flag, or no
+	// answer available, the value has to come from a flag.
+	ask := func(label, flagName string, secret bool) (string, error) {
+		if stdinUsed {
+			return "", usageError("login: " + flagName + " is required (stdin carries a token)")
+		}
+		v, err := promptLine(in, label, secret)
+		if err != nil {
+			return "", usageError("login: " + flagName + " is required (could not read " + label + ")")
+		}
+		return strings.TrimSpace(v), nil
+	}
+	if *email != "" {
+		cfg.Email = *email
+	}
+	if *token != "" {
+		cfg.Token, cfg.TokenInKeychain = *token, false
+	}
+	if err := config.CheckURL("--url", cfg.URL); err != nil {
+		return usageError("login: " + err.Error())
+	}
 	if cfg.URL == "" {
-		if cfg.URL, err = promptLine(in, "Jira URL", false); err != nil {
-			return err
-		}
-	}
-	// A marker whose keychain item is gone (deleted by hand) must not stop the prompt.
-	if cfg.TokenInKeychain && !keychainHas(cfg.URL) {
-		cfg.TokenInKeychain = false
-	}
-	// Only prompt for a token when no other credentials were supplied.
-	if cfg.Token == "" && cfg.Username == "" && !cfg.TokenInKeychain {
-		if cfg.Token, err = promptLine(in, "Personal access token", true); err != nil {
-			return err
-		}
-		cfg.Token = strings.TrimSpace(cfg.Token)
-	}
-	if cfg.Token == "" && cfg.Username != "" && cfg.Password == "" {
-		if _, ok := ttyState(); !ok {
-			return usageError("login: --user " + cfg.Username + " needs --password (stdin is not a terminal)")
-		}
-		if cfg.Password, err = promptLine(in, "Password for "+cfg.Username, true); err != nil {
+		if cfg.URL, err = ask("Jira site URL (https://yourcompany.atlassian.net)", "--url", false); err != nil {
 			return err
 		}
 	}
 	cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
-	if cfg.URL == "" || (cfg.Token == "" && !cfg.TokenInKeychain && (cfg.Username == "" || cfg.Password == "")) {
-		return errors.New("url and token (or user/password) are required")
+	if cfg.Email == "" && jiraTouched {
+		if cfg.Email, err = ask("Atlassian account email", "--email", false); err != nil {
+			return err
+		}
 	}
-	where := storeToken(cfg)
-	// Drop a keychain token the new settings no longer use (another server, or
-	// user/password instead of a token).
-	if oldInKeychain && config.Keychain != nil &&
-		(!cfg.TokenInKeychain || config.Origin(oldURL) != config.Origin(cfg.URL)) {
-		config.Keychain.Delete(config.Origin(oldURL))
+	// A marker whose keychain item is gone (deleted by hand) must not stop the prompt.
+	if cfg.TokenInKeychain && !keychainHas(config.Origin(cfg.URL)) {
+		cfg.TokenInKeychain = false
 	}
+	if cfg.Token == "" && !cfg.TokenInKeychain && jiraTouched {
+		if cfg.Token, err = ask("Jira API token", "--token", true); err != nil {
+			return err
+		}
+	}
+	if *tempoToken != "" {
+		cfg.TempoToken, cfg.TempoTokenInKeychain = *tempoToken, false
+	}
+	if cfg.URL == "" || (jiraTouched && (cfg.Email == "" || (cfg.Token == "" && !cfg.TokenInKeychain))) {
+		return usageError("login: url, email and token are required")
+	}
+	route := ""
+	if jiraTouched {
+		// Prove the Jira credentials and find the route; nothing is saved if they fail.
+		vcfg := *cfg
+		if vcfg.Token == "" {
+			t, err := config.Keychain.Get(config.Origin(cfg.URL))
+			if err != nil {
+				return fmt.Errorf("reading the saved token: %w", err)
+			}
+			vcfg.Token = t
+		}
+		vcfg.APIURL, vcfg.TempoToken = "", ""
+		cl, err := client.New(&vcfg)
+		if err != nil {
+			return err
+		}
+		if _, err := cl.Myself(); err != nil {
+			return fmt.Errorf("login failed, nothing saved: %w", err)
+		}
+		cfg.APIURL = ""
+		route = "site"
+		if cl.Gateway() {
+			cfg.APIURL, route = cl.JiraBase(), "gateway"
+		}
+	}
+	notes := storeTokens(cfg)
 	p, err := config.Save(cfg)
 	if err != nil {
 		return err
 	}
+	// Only after a successful save: drop keychain items the new settings no
+	// longer use (another site, or a token that now lives in the file).
+	if config.Keychain != nil {
+		siteChanged := config.Origin(oldURL) != config.Origin(cfg.URL)
+		if oldJiraKC && (!cfg.TokenInKeychain || siteChanged) {
+			config.Keychain.Delete(config.Origin(oldURL))
+		}
+		if oldTempoKC && (!cfg.TempoTokenInKeychain || siteChanged) {
+			config.Keychain.Delete(config.TempoAccount(oldURL))
+		}
+	}
+	where := ""
+	if len(notes) > 0 {
+		where = " (" + strings.Join(notes, ", ") + ")"
+	}
 	fmt.Println("saved", p+where)
+	if route != "" {
+		fmt.Println("route:", route)
+	}
 	return nil
 }
 
-// storeToken moves a token from cfg into the keychain when there is one, so
-// the file keeps only the marker. If the keychain fails, the token stays in
-// the 0600 file, with a warning. It returns a note for the "saved" line.
-func storeToken(cfg *config.Config) string {
-	if cfg.Token == "" {
-		if cfg.TokenInKeychain {
-			return " (token in the keychain)"
+// storeTokens moves the tokens from cfg into the keychain when there is one,
+// so the file keeps only the markers. If the keychain fails, the token stays in
+// the 0600 file, with a warning. It returns notes for the "saved" line.
+func storeTokens(cfg *config.Config) []string {
+	var notes []string
+	move := func(tok *string, marker *bool, account, label string) {
+		if *tok == "" {
+			if *marker {
+				notes = append(notes, label+" in the keychain")
+			}
+			return
 		}
-		return ""
+		if config.Keychain == nil {
+			return
+		}
+		if err := config.Keychain.Set(account, *tok); err != nil {
+			fmt.Fprintf(stderr, "warning: %v; the %s is saved in the config file instead\n", err, label)
+			return
+		}
+		*tok, *marker = "", true
+		notes = append(notes, label+" in the keychain")
 	}
-	if config.Keychain == nil {
-		return ""
-	}
-	if err := config.Keychain.Set(config.Origin(cfg.URL), cfg.Token); err != nil {
-		fmt.Fprintf(stderr, "warning: %v; the token is saved in the config file instead\n", err)
-		return ""
-	}
-	cfg.Token, cfg.TokenInKeychain = "", true
-	return " (token in the keychain)"
+	move(&cfg.Token, &cfg.TokenInKeychain, config.Origin(cfg.URL), "token")
+	move(&cfg.TempoToken, &cfg.TempoTokenInKeychain, config.TempoAccount(cfg.URL), "tempo token")
+	return notes
 }
 
-func keychainHas(url string) bool {
+// keychainHas reports whether the keychain holds an item for account.
+func keychainHas(account string) bool {
 	if config.Keychain == nil {
 		return false
 	}
-	_, err := config.Keychain.Get(config.Origin(url))
+	_, err := config.Keychain.Get(account)
 	return err == nil
 }
 
 // readTokenStdin reads a token from all of stdin, trimmed; empty is a usage error.
-func readTokenStdin() (string, error) {
+func readTokenStdin(flagName string) (string, error) {
 	b, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		return "", fmt.Errorf("reading token from stdin: %w", err)
 	}
 	t := strings.TrimSpace(string(b))
 	if t == "" {
-		return "", usageError("--token-stdin: stdin is empty")
+		return "", usageError(flagName + ": stdin is empty")
 	}
 	return t, nil
 }

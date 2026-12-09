@@ -51,10 +51,43 @@ func TestSprintListLimit(t *testing.T) {
 }
 
 func TestProjectListLimit(t *testing.T) {
-	h := jsonHandler([]map[string]any{{"key": "A", "name": "a"}, {"key": "B", "name": "b"}, {"key": "C", "name": "c"}})
-	out, _, err := runCLI(t, h, "project", "list", "--limit", "2")
-	if err != nil || out != "KEY\tNAME\nA\ta\nB\tb" {
-		t.Fatalf("out %q err %v", out, err)
+	// project/search pages with startAt/maxResults/isLast; --limit stops the paging.
+	h := func(c call, w http.ResponseWriter) {
+		q, _ := url.ParseQuery(c.RawQuery)
+		start, _ := strconv.Atoi(q.Get("startAt"))
+		max, _ := strconv.Atoi(q.Get("maxResults"))
+		vals := []any{}
+		for i := start; i < start+max && i < 3; i++ {
+			vals = append(vals, map[string]any{"key": string(rune('A' + i)), "name": string(rune('a' + i))})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"startAt": start, "maxResults": max, "total": 3, "isLast": start+max >= 3, "values": vals})
+	}
+	out, calls, err := runCLI(t, h, "project", "list", "--limit", "2")
+	if err != nil || out != "KEY\tNAME\nA\ta\nB\tb" || len(calls) != 1 {
+		t.Fatalf("out %q err %v calls %d", out, err, len(calls))
+	}
+	if q, _ := url.ParseQuery(calls[0].RawQuery); q.Get("maxResults") != "2" || q.Get("startAt") != "0" {
+		t.Errorf("query = %s", calls[0].RawQuery)
+	}
+	// Without a limit every page is fetched (50 per page here, so one is enough
+	// for 3 projects; a smaller server page size would loop on startAt).
+	out, calls, err = runCLI(t, h, "project", "list")
+	if err != nil || out != "KEY\tNAME\nA\ta\nB\tb\nC\tc" || len(calls) != 1 {
+		t.Fatalf("out %q err %v calls %d", out, err, len(calls))
+	}
+}
+
+func TestProjectListFollowsStartAt(t *testing.T) {
+	// A server that caps the page size below what was asked for still gets paged fully.
+	h := func(c call, w http.ResponseWriter) {
+		q, _ := url.ParseQuery(c.RawQuery)
+		start, _ := strconv.Atoi(q.Get("startAt"))
+		vals := []any{map[string]any{"key": "P" + strconv.Itoa(start), "name": "n"}}
+		json.NewEncoder(w).Encode(map[string]any{"isLast": start >= 2, "values": vals})
+	}
+	out, calls, err := runCLI(t, h, "project", "list")
+	if err != nil || out != "KEY\tNAME\nP0\tn\nP1\tn\nP2\tn" || len(calls) != 3 {
+		t.Fatalf("out %q err %v calls %d", out, err, len(calls))
 	}
 }
 
@@ -97,18 +130,77 @@ func TestIssueListNegativeLimitIsUsageError(t *testing.T) {
 	}
 }
 
-func TestIssueListShowingLineUsesStderrVar(t *testing.T) {
+// tokenPages serves n issues per page, always with a nextPageToken, as the
+// real search/jql does until the last page.
+func tokenPages(perPage, pages int) func(c call, w http.ResponseWriter) {
+	return func(c call, w http.ResponseWriter) {
+		var req struct {
+			NextPageToken string `json:"nextPageToken"`
+			MaxResults    int    `json:"maxResults"`
+		}
+		json.Unmarshal(c.Body, &req)
+		page, _ := strconv.Atoi(strings.TrimPrefix(req.NextPageToken, "tok"))
+		n := perPage
+		if req.MaxResults < n {
+			n = req.MaxResults
+		}
+		issues := []any{}
+		for i := 0; i < n; i++ {
+			issues = append(issues, map[string]any{"key": "K-" + strconv.Itoa(page*perPage+i+1), "fields": map[string]any{"summary": "s"}})
+		}
+		resp := map[string]any{"issues": issues, "isLast": page+1 >= pages}
+		if page+1 < pages {
+			resp["nextPageToken"] = "tok" + strconv.Itoa(page+1)
+		}
+		json.NewEncoder(w).Encode(resp)
+	}
+}
+
+func TestIssueListLimitStopsTokenPaging(t *testing.T) {
 	var b strings.Builder
 	old := stderr
 	stderr = &b
 	t.Cleanup(func() { stderr = old })
-	h := func(c call, w http.ResponseWriter) {
-		w.Write([]byte(`{"total":5,"issues":[{"key":"K-1","fields":{"summary":"s"}}]}`))
-	}
-	if _, _, err := runCLI(t, h, "issue", "list", "--jql", "x", "--limit", "1"); err != nil {
+	out, calls, err := runCLI(t, tokenPages(3, 5), "issue", "list", "--jql", "x", "--limit", "4")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := b.String(); got != "showing 1 of 5 issues\n" {
+	if len(calls) != 2 || strings.Count(out, "\n") != 4 || !strings.Contains(out, "K-4\t") || strings.Contains(out, "K-5\t") {
+		t.Fatalf("calls %d out %q", len(calls), out)
+	}
+	var second struct {
+		MaxResults    int    `json:"maxResults"`
+		NextPageToken string `json:"nextPageToken"`
+	}
+	json.Unmarshal(calls[1].Body, &second)
+	if second.MaxResults != 1 || second.NextPageToken != "tok1" { // only what the limit still needs
+		t.Errorf("second body = %s", calls[1].Body)
+	}
+	if got := b.String(); got != "showing the first 4 issues; more match (raise --limit, 0 = all)\n" {
 		t.Errorf("stderr %q", got)
+	}
+}
+
+func TestIssueListLimitZeroFollowsAllPages(t *testing.T) {
+	out, calls, err := runCLI(t, tokenPages(2, 3), "issue", "list", "--jql", "x", "--limit", "0", "--json")
+	if err != nil || len(calls) != 3 || strings.Count(out, `"key"`) != 6 {
+		t.Fatalf("calls %d err %v out %s", len(calls), err, out)
+	}
+	if strings.Contains(out, "total") || strings.Contains(out, "nextPageToken") {
+		t.Errorf("envelope leaked: %s", out)
+	}
+}
+
+func TestIssueListLastPageEndsWithoutHint(t *testing.T) {
+	var b strings.Builder
+	old := stderr
+	stderr = &b
+	t.Cleanup(func() { stderr = old })
+	// The limit lands exactly on the last page: nothing more matches, so no hint.
+	if _, calls, err := runCLI(t, tokenPages(2, 1), "issue", "list", "--jql", "x", "--limit", "2"); err != nil || len(calls) != 1 {
+		t.Fatalf("calls %d err %v", len(calls), err)
+	}
+	if b.String() != "" {
+		t.Errorf("stderr %q", b.String())
 	}
 }

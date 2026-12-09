@@ -90,3 +90,6 @@ func (s Security) run(stdin []byte, args ...string) (string, error) {
 // without a default port or path, so a token is only ever used for the server
 // it was saved for.
 func Origin(url string) string { return origin(url) }
+
+// TempoAccount is the keychain account of the Tempo token for a site.
+func TempoAccount(url string) string { return "tempo:" + origin(url) }

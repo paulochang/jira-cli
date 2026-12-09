@@ -36,32 +36,36 @@ func cmdTempo(args []string) error {
 	return usageError("tempo: expected subcommand list, day, period, accounts, log, edit or delete")
 }
 
-// who is the Tempo worker: the Jira user key (not always the username) and the
-// time zone of the user's Jira profile, in which Tempo's local timestamps and
-// "today" are meant.
+// who is the Tempo worker: the Jira accountId and the time zone of the
+// current user's Jira profile, in which Tempo's local times and "today" are
+// meant (also with --user, as before).
 type who struct {
-	Key string
-	Loc *time.Location
+	ID   string
+	Name string
+	Loc  *time.Location
 }
 
-// whoami resolves the worker. It always calls Myself for the time zone; the key
-// comes from there too unless username names someone else (looked up via User).
-func whoami(cl *client.Client, username string) (who, error) {
+// whoami resolves the worker. A missing Tempo token fails first, before any
+// request. It always calls Myself for the time zone; the worker is the current
+// user unless spec names someone else (me, accountId, email or name).
+func whoami(cl *client.Client, spec string) (who, error) {
+	if err := cl.RequireTempo(); err != nil {
+		return who{}, err
+	}
 	me, err := cl.Myself()
 	if err != nil {
 		return who{}, err
 	}
-	w := who{Key: str(me, "key")}
-	if username != "" {
-		u, err := cl.User(username)
-		if err != nil {
+	u := userOf(me)
+	if spec != "" {
+		if u, err = resolveUser(cl, spec, userScope{}); err != nil {
 			return who{}, err
 		}
-		w.Key = str(u, "key")
 	}
-	if w.Key == "" {
-		return who{}, fmt.Errorf("no user key found for %q", orDefault(username, "the current user"))
+	if u.AccountID == "" {
+		return who{}, fmt.Errorf("no accountId found for %q", orDefault(spec, "the current user"))
 	}
+	w := who{ID: u.AccountID, Name: orDefault(u.DisplayName, u.AccountID)}
 	loc, err := time.LoadLocation(str(me, "timeZone"))
 	if err != nil {
 		fmt.Fprintln(stderr, "warning: using local time zone")
@@ -135,10 +139,10 @@ func truncRunes(s string, n int) string {
 	return s
 }
 
-// dayOf is the date of a Tempo timestamp ("2026-10-01 09:00:00.000"); minuteOf
-// trims it to "2026-10-01 09:00". Neither can use date(), which wants a "T".
-func dayOf(started string) string    { return cut(started, 10) }
-func minuteOf(started string) string { return cut(started, 16) }
+// startOf is a worklog's start as "2026-10-01 09:00".
+func startOf(w client.Worklog) string {
+	return strings.TrimSpace(w.StartDate + " " + cut(w.StartTime, 5))
+}
 
 func cut(s string, n int) string {
 	if len(s) < n {
@@ -147,30 +151,45 @@ func cut(s string, n int) string {
 	return s[:n]
 }
 
-// lastUsed maps issue key to the account of the user's most recent worklog on
-// it, from one search over the 365 days before today (no issue filter).
-func lastUsed(cl *client.Client, key string, today time.Time) (map[string]string, error) {
-	last, _, err := lookback(cl, key, today)
-	return last, err
+// fillIssues sets the issue key and summary of worklogs, which Tempo knows by
+// id only, with one Jira search. An issue Jira doesn't return shows as #id.
+func fillIssues(cl *client.Client, ws []client.Worklog) error {
+	ids := make([]int64, len(ws))
+	for i, w := range ws {
+		ids[i] = w.IssueID
+	}
+	info, err := cl.IssueInfos(ids)
+	if err != nil {
+		return fmt.Errorf("issue keys: %w", err)
+	}
+	for i := range ws {
+		if is, ok := info[ws[i].IssueID]; ok {
+			ws[i].Issue.Key, ws[i].Issue.Summary = is.Key, is.Summary
+		} else {
+			ws[i].Issue.Key = "#" + strconv.FormatInt(ws[i].IssueID, 10)
+		}
+	}
+	return nil
 }
 
-// lookback is lastUsed plus the date of the user's latest worklog of any kind
-// (empty when there is none), from the same single search.
-func lookback(cl *client.Client, key string, today time.Time) (last map[string]string, lastBooked string, err error) {
+// lookback reads the worker's worklogs of the 365 days before today with one
+// search: the account of the latest one per issue id, and the date of the
+// latest worklog of any kind (empty when there is none).
+func lookback(cl *client.Client, accountID string, today time.Time) (last map[int64]string, lastBooked string, err error) {
 	ws, err := cl.SearchWorklogs(client.WorklogQuery{
-		From:    today.AddDate(0, 0, -365).Format("2006-01-02"),
-		To:      today.Format("2006-01-02"),
-		Workers: []string{key},
+		From:      today.AddDate(0, 0, -365).Format("2006-01-02"),
+		To:        today.Format("2006-01-02"),
+		AuthorIDs: []string{accountID},
 	})
 	if err != nil {
 		return nil, "", err
 	}
-	last = map[string]string{}
+	last = map[int64]string{}
 	for _, w := range ws { // sorted oldest first, so later ones overwrite
 		if w.Account != "" {
-			last[w.Issue.Key] = w.Account
+			last[w.IssueID] = w.Account
 		}
-		lastBooked = dayOf(w.Started)
+		lastBooked = w.StartDate
 	}
 	return last, lastBooked, nil
 }
@@ -186,7 +205,7 @@ type tempoOpts struct {
 func tempoParse(name string, args []string, wantPos int, extra func(*flag.FlagSet)) (*tempoOpts, error) {
 	fs, c := newFlags(name)
 	o := &tempoOpts{c: c}
-	fs.StringVar(&o.user, "user", "", "username (default: you)")
+	fs.StringVar(&o.user, "user", "", "me, an accountId, an email or a name (default: you)")
 	if extra != nil {
 		extra(fs)
 	}
@@ -237,21 +256,37 @@ func tempoList(args []string) error {
 	if err != nil {
 		return err
 	}
-	ws, err := cl.SearchWorklogs(client.WorklogQuery{From: from, To: to, Workers: []string{me.Key}, Issues: issues})
+	ws, err := cl.SearchWorklogs(client.WorklogQuery{From: from, To: to, AuthorIDs: []string{me.ID}})
 	if err != nil {
 		return err
+	}
+	if err := fillIssues(cl, ws); err != nil {
+		return err
+	}
+	if len(issues) > 0 {
+		want := map[string]bool{}
+		for _, k := range issues {
+			want[strings.ToUpper(k)] = true
+		}
+		kept := ws[:0]
+		for _, w := range ws {
+			if want[strings.ToUpper(w.Issue.Key)] {
+				kept = append(kept, w)
+			}
+		}
+		ws = kept
 	}
 	if o.c.json {
 		out := make([]worklogOut, len(ws))
 		for i, w := range ws {
-			out[i] = worklogOut{w.ID, minuteOf(w.Started), w.Issue.Key, w.Issue.Summary, hoursOf(w.Seconds),
+			out[i] = worklogOut{w.ID, startOf(w), w.Issue.Key, w.Issue.Summary, hoursOf(w.Seconds),
 				billableOut(w), w.Account, w.Comment}
 		}
 		return o.c.printJSON(out)
 	}
 	rows := make([][]string, len(ws))
 	for i, w := range ws {
-		rows[i] = []string{strconv.Itoa(w.ID), dayOf(w.Started), w.Issue.Key, hoursText(w.Seconds), w.Account, commentCell(w.Comment)}
+		rows[i] = []string{strconv.Itoa(w.ID), w.StartDate, w.Issue.Key, hoursText(w.Seconds), w.Account, commentCell(w.Comment)}
 	}
 	table([]string{"ID", "DATE", "ISSUE", "HOURS", "ACCOUNT", "COMMENT"}, rows)
 	return nil
@@ -286,17 +321,17 @@ func tempoDay(args []string) error {
 	if err != nil {
 		return err
 	}
-	sched, err := cl.Schedule(me.Key, from, to)
+	sched, err := cl.Schedule(me.ID, from, to)
 	if err != nil {
 		return err
 	}
-	ws, err := cl.SearchWorklogs(client.WorklogQuery{From: from, To: to, Workers: []string{me.Key}})
+	ws, err := cl.SearchWorklogs(client.WorklogQuery{From: from, To: to, AuthorIDs: []string{me.ID}})
 	if err != nil {
 		return err
 	}
 	logged := map[string]int{}
 	for _, w := range ws {
-		logged[dayOf(w.Started)] += w.Seconds
+		logged[w.StartDate] += w.Seconds
 	}
 	type dayOut struct {
 		Date      string  `json:"date"`
@@ -323,7 +358,7 @@ func tempoDay(args []string) error {
 func tempoPeriod(args []string) error {
 	var date string
 	o, err := tempoParse("tempo period", args, 0, func(fs *flag.FlagSet) {
-		fs.StringVar(&date, "date", "", "show the period containing this day, YYYY-MM-DD (default: current)")
+		fs.StringVar(&date, "date", "", "show the period containing this day, YYYY-MM-DD (default: today)")
 	})
 	if err != nil {
 		return err
@@ -339,33 +374,26 @@ func tempoPeriod(args []string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := cl.Period(me.Key, date)
+	if date == "" {
+		date = now().In(me.Loc).Format("2006-01-02")
+	}
+	ap, err := cl.Approval(me.ID, date)
 	if err != nil {
 		return err
 	}
 	if o.c.raw {
-		return o.c.printJSON(resp)
-	}
-	sec := func(k string) any {
-		if f, ok := resp[k].(float64); ok {
-			return hoursOf(int(f))
-		}
-		return nil
+		return o.c.printJSON(ap.Raw)
 	}
 	m := map[string]any{
-		"period":    str(resp, "period", "dateFrom") + ".." + str(resp, "period", "dateTo"),
-		"status":    str(resp, "status"),
-		"worked":    sec("workedSeconds"),
-		"submitted": sec("submittedSeconds"),
-		"required":  sec("requiredSeconds"),
-	}
-	if r := str(resp, "action", "reviewer", "name"); r != "" {
-		m["reviewer"] = r
+		"period":   ap.From + ".." + ap.To,
+		"status":   ap.Status,
+		"worked":   hoursOf(ap.SpentSeconds),
+		"required": hoursOf(ap.RequiredSeconds),
 	}
 	if o.c.json {
 		return o.c.printJSON(m)
 	}
-	kv(m, "period", "status", "worked", "submitted", "required", "reviewer")
+	kv(m, "period", "status", "worked", "required")
 	return nil
 }
 
@@ -385,12 +413,15 @@ func tempoAccounts(args []string) error {
 	if err != nil {
 		return err
 	}
-	key := strings.ToUpper(o.pos[0]) // worklogs carry the canonical upper-case key
-	accts, err := cl.Accounts(key)
+	ti, err := cl.TempoIssue(strings.ToUpper(o.pos[0]))
 	if err != nil {
 		return err
 	}
-	last, err := lastUsed(cl, me.Key, now().In(me.Loc))
+	accts, err := cl.Accounts(ti)
+	if err != nil {
+		return err
+	}
+	last, _, err := lookback(cl, me.ID, now().In(me.Loc))
 	if err != nil {
 		return err
 	}
@@ -404,7 +435,7 @@ func tempoAccounts(args []string) error {
 	out := make([]acctOut, len(accts))
 	rows := make([][]string, len(accts))
 	for i, a := range accts {
-		isLast := last[key] == a.Key
+		isLast := last[ti.ID] == a.Key
 		out[i] = acctOut{a.Key, a.Name, a.Selected, isLast, a.Global}
 		rows[i] = []string{a.Key, a.Name, yes(a.Selected), yes(isLast)}
 	}

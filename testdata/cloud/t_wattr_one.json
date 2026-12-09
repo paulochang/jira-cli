@@ -1,0 +1,7 @@
+{
+  "self": "https://api.tempo.io/4/work-attributes/_Contract_",
+  "key": "_Contract_",
+  "name": "Contract",
+  "type": "ACCOUNT",
+  "required": true
+}

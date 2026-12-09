@@ -1,0 +1,40 @@
+{
+  "maxResults": 2,
+  "startAt": 0,
+  "total": 598,
+  "isLast": false,
+  "values": [
+    {
+      "id": 19,
+      "self": "https://example.atlassian.net/rest/agile/1.0/board/19",
+      "name": "Board 1",
+      "type": "kanban",
+      "location": {
+        "projectId": 10006,
+        "displayName": "Project 10006 (PRJ)",
+        "projectName": "Project 10006",
+        "projectKey": "CUSTC",
+        "projectTypeKey": "software",
+        "avatarURI": "https://example.atlassian.net/avatar",
+        "name": "Project 10006"
+      },
+      "isPrivate": false
+    },
+    {
+      "id": 11,
+      "self": "https://example.atlassian.net/rest/agile/1.0/board/11",
+      "name": "Board 2",
+      "type": "scrum",
+      "location": {
+        "projectId": 10006,
+        "displayName": "Project 10006 (PRJ)",
+        "projectName": "Project 10006",
+        "projectKey": "CUSTC",
+        "projectTypeKey": "software",
+        "avatarURI": "https://example.atlassian.net/avatar",
+        "name": "Project 10006"
+      },
+      "isPrivate": false
+    }
+  ]
+}

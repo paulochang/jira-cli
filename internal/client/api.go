@@ -14,11 +14,12 @@ type Issue struct {
 	Fields map[string]any `json:"fields"`
 }
 
-// SearchResult is the combined result of all fetched pages, so Jira's per-page
-// startAt/maxResults are deliberately not carried over.
+// SearchResult is the combined result of all fetched pages. Jira Cloud's
+// search/jql has no total, so none is carried; More only says that Jira had
+// further pages when the limit stopped the loop.
 type SearchResult struct {
-	Total  int     `json:"total"`
 	Issues []Issue `json:"issues"`
+	More   bool    `json:"-"`
 }
 
 type Transition struct {
@@ -61,28 +62,37 @@ func (c *Client) MyPermissions(project string, perms []string) (map[string]bool,
 	return have, nil
 }
 
-// Search runs JQL via POST /rest/api/2/search, paginating until limit issues
-// are collected (limit <= 0 means all).
+// Search runs JQL via POST /rest/api/2/search/jql, following nextPageToken
+// until limit issues are collected (limit <= 0 means all). fields must not be
+// empty: Cloud returns only the issue id otherwise.
 func (c *Client) Search(jql string, fields []string, limit int) (*SearchResult, error) {
 	const page = 100
 	res := &SearchResult{Issues: []Issue{}} // [] not null in --raw
-	startAt := 0
+	token := ""
 	for {
 		max := page
 		if limit > 0 && limit-len(res.Issues) < max {
 			max = limit - len(res.Issues)
 		}
-		body := map[string]any{"jql": jql, "fields": fields, "startAt": startAt, "maxResults": max}
-		var r SearchResult
-		if err := c.Do("POST", "/rest/api/2/search", nil, body, &r); err != nil {
+		body := map[string]any{"jql": jql, "fields": fields, "maxResults": max}
+		if token != "" {
+			body["nextPageToken"] = token
+		}
+		var r struct {
+			Issues        []Issue `json:"issues"`
+			NextPageToken string  `json:"nextPageToken"`
+			IsLast        bool    `json:"isLast"`
+		}
+		if err := c.Do("POST", "/rest/api/2/search/jql", nil, body, &r); err != nil {
 			return nil, err
 		}
-		res.Total = r.Total
 		res.Issues = append(res.Issues, r.Issues...)
-		startAt += len(r.Issues)
-		if len(r.Issues) == 0 || startAt >= r.Total || (limit > 0 && len(res.Issues) >= limit) {
+		more := !r.IsLast && r.NextPageToken != "" && len(r.Issues) > 0
+		if !more || (limit > 0 && len(res.Issues) >= limit) {
+			res.More = more
 			return res, nil
 		}
+		token = r.NextPageToken
 	}
 }
 
@@ -97,9 +107,10 @@ func (c *Client) GetIssueFields(key string, fields []string) (map[string]any, er
 }
 
 type CreateParams struct {
-	Project, Type, Summary, Description, Assignee string
-	Labels                                        []string
-	Extra                                         map[string]any // additional fields, e.g. customfield_10010
+	Project, Type, Summary, Description string
+	Assignee                            string // accountId
+	Labels                              []string
+	Extra                               map[string]any // additional fields, e.g. customfield_10010
 }
 
 func (c *Client) CreateIssue(p CreateParams) (map[string]any, error) {
@@ -112,7 +123,7 @@ func (c *Client) CreateIssue(p CreateParams) (map[string]any, error) {
 		fields["description"] = p.Description // wiki markup string in v2
 	}
 	if p.Assignee != "" {
-		fields["assignee"] = map[string]string{"name": p.Assignee}
+		fields["assignee"] = map[string]string{"accountId": p.Assignee} // an accountId, or "-1" for automatic
 	}
 	if len(p.Labels) > 0 {
 		fields["labels"] = p.Labels
@@ -128,13 +139,14 @@ func (c *Client) AddComment(key, body string) error {
 	return c.Do("POST", "/rest/api/2/issue/"+url.PathEscape(key)+"/comment", nil, map[string]string{"body": body}, nil)
 }
 
-func (c *Client) Assign(key, user string) error {
-	// Jira Server uses username; "-1" selects automatic assignee, null unassigns.
+// Assign sets the assignee to accountID; "-1" selects the project's automatic
+// assignee and "" unassigns.
+func (c *Client) Assign(key, accountID string) error {
 	var v any
-	if user != "" {
-		v = user
+	if accountID != "" {
+		v = accountID
 	}
-	return c.Do("PUT", "/rest/api/2/issue/"+url.PathEscape(key)+"/assignee", nil, map[string]any{"name": v}, nil)
+	return c.Do("PUT", "/rest/api/2/issue/"+url.PathEscape(key)+"/assignee", nil, map[string]any{"accountId": v}, nil)
 }
 
 func (c *Client) Transitions(key string) ([]Transition, error) {
@@ -185,26 +197,22 @@ func describeTransitions(ts []Transition, withTo bool) string {
 	return strings.Join(parts, ", ")
 }
 
-// Projects lists visible projects (limit <= 0 means all); withLead adds the
-// lead via expand=lead. The endpoint is not paginated, so limit only truncates.
+// Projects lists visible projects (limit <= 0 means all) through the paged
+// project/search endpoint; withLead adds the lead via expand=lead.
 func (c *Client) Projects(withLead bool, limit int) ([]map[string]any, error) {
-	var q url.Values
+	q := url.Values{}
 	if withLead {
-		q = url.Values{"expand": {"lead"}}
+		q.Set("expand", "lead")
 	}
-	var out []map[string]any
-	if err := c.Do("GET", "/rest/api/2/project", q, nil, &out); err != nil {
-		return nil, err
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return c.paged("/rest/api/2/project/search", q, 50, limit)
 }
 
-// paged collects the values of a startAt/maxResults/isLast paginated endpoint
-// until limit values are collected (limit <= 0 means all). q holds extra query
-// parameters; pageSize is sent as maxResults, shrunk for the last page needed.
+// paged collects the items of a startAt/maxResults paginated endpoint until
+// limit items are collected (limit <= 0 means all). The items sit under
+// "values", or under "issueTypes"/"fields" for Cloud's createmeta. q holds
+// extra query parameters; pageSize is sent as maxResults, shrunk for the last
+// page needed. It stops on isLast, or, for endpoints without isLast
+// (createmeta), once total is reached.
 func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[string]any, error) {
 	if q == nil {
 		q = url.Values{}
@@ -217,17 +225,28 @@ func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[st
 		}
 		q.Set("maxResults", strconv.Itoa(size))
 		var r struct {
-			Values []map[string]any `json:"values"`
-			IsLast bool             `json:"isLast"`
+			Values     []map[string]any `json:"values"`
+			IssueTypes []map[string]any `json:"issueTypes"`
+			Fields     []map[string]any `json:"fields"`
+			IsLast     *bool            `json:"isLast"`
+			Total      *int             `json:"total"`
 		}
 		q.Set("startAt", strconv.Itoa(start))
 		if err := c.Do("GET", path, q, nil, &r); err != nil {
 			return nil, err
 		}
-		all = append(all, r.Values...)
-		start += len(r.Values)
+		page := r.Values
+		if page == nil {
+			page = append(r.IssueTypes, r.Fields...)
+		}
+		all = append(all, page...)
+		start += len(page)
+		last := r.IsLast != nil && *r.IsLast
+		if r.IsLast == nil && r.Total != nil && start >= *r.Total {
+			last = true
+		}
 		// An empty page while isLast is false must not loop forever.
-		if r.IsLast || len(r.Values) == 0 || (limit > 0 && len(all) >= limit) {
+		if last || len(page) == 0 || (limit > 0 && len(all) >= limit) {
 			if limit > 0 && len(all) > limit {
 				all = all[:limit]
 			}
@@ -236,7 +255,7 @@ func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[st
 	}
 }
 
-// CreateMetaTypes lists the issue types creatable in a project (Jira 9 createmeta).
+// CreateMetaTypes lists the issue types creatable in a project (Jira Cloud createmeta).
 func (c *Client) CreateMetaTypes(project string) ([]map[string]any, error) {
 	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 100, 0)
 }
@@ -272,9 +291,27 @@ func (c *Client) Attach(key, filename string, r io.Reader, size int64) error {
 	return c.Upload("/rest/api/2/issue/"+url.PathEscape(key)+"/attachments", filename, r, size)
 }
 
-// User looks a user up by username (Jira Server has no accountId); the result's
-// "key" is what Tempo calls the worker.
-func (c *Client) User(username string) (map[string]any, error) {
+// UserByAccountID fetches one user by Atlassian accountId.
+func (c *Client) UserByAccountID(accountID string) (map[string]any, error) {
 	var out map[string]any
-	return out, c.Do("GET", "/rest/api/2/user", url.Values{"username": {username}}, nil, &out)
+	return out, c.Do("GET", "/rest/api/2/user", url.Values{"accountId": {accountID}}, nil, &out)
+}
+
+// SearchUsers finds users whose display name or (visible) email matches query.
+func (c *Client) SearchUsers(query string) ([]map[string]any, error) {
+	var out []map[string]any
+	return out, c.Do("GET", "/rest/api/2/user/search", url.Values{"query": {query}}, nil, &out)
+}
+
+// AssignableUsers finds users that can be assigned in an issue (issueKey) or,
+// for a not yet created issue, in a project (key). One of them is required.
+func (c *Client) AssignableUsers(issueKey, project, query string) ([]map[string]any, error) {
+	q := url.Values{"query": {query}}
+	if issueKey != "" {
+		q.Set("issueKey", issueKey)
+	} else {
+		q.Set("project", project)
+	}
+	var out []map[string]any
+	return out, c.Do("GET", "/rest/api/2/user/assignable/search", q, nil, &out)
 }

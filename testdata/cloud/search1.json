@@ -1,0 +1,116 @@
+{
+  "issues": [
+    {
+      "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+      "id": "239284",
+      "self": "https://example.atlassian.net/rest/api/2/issue/239284",
+      "key": "ACM-10005",
+      "fields": {
+        "summary": "Issue summary 2",
+        "issuetype": {
+          "self": "https://example.atlassian.net/rest/api/2/issuetype/10023",
+          "id": "10023",
+          "description": "Short placeholder text",
+          "iconUrl": "https://example.atlassian.net/avatar",
+          "name": "Bug",
+          "subtask": false,
+          "avatarId": 10303,
+          "hierarchyLevel": 0
+        },
+        "assignee": {
+          "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+          "accountId": "557058:00000000-0000-0000-0000-000000000001",
+          "emailAddress": "user1@example.com",
+          "avatarUrls": {
+            "48x48": "https://example.atlassian.net/avatar",
+            "24x24": "https://example.atlassian.net/avatar",
+            "16x16": "https://example.atlassian.net/avatar",
+            "32x32": "https://example.atlassian.net/avatar"
+          },
+          "displayName": "User 1",
+          "active": true,
+          "timeZone": "Europe/Bucharest",
+          "accountType": "atlassian"
+        },
+        "priority": {
+          "self": "https://example.atlassian.net/rest/api/2/priority/10002",
+          "iconUrl": "https://example.atlassian.net/images/icons/priorities/major.svg",
+          "name": "Major",
+          "id": "10002"
+        },
+        "updated": "2026-12-09T15:51:36.665+0200",
+        "status": {
+          "self": "https://example.atlassian.net/rest/api/2/status/10029",
+          "description": "Short placeholder text",
+          "iconUrl": "https://example.atlassian.net/images/icons/statuses/generic.png",
+          "name": "Ready for Development",
+          "id": "10029",
+          "statusCategory": {
+            "self": "https://example.atlassian.net/rest/api/2/statuscategory/4",
+            "id": 4,
+            "key": "indeterminate",
+            "colorName": "yellow",
+            "name": "In Progress"
+          }
+        }
+      }
+    },
+    {
+      "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+      "id": "238752",
+      "self": "https://example.atlassian.net/rest/api/2/issue/238752",
+      "key": "ACM-10011",
+      "fields": {
+        "summary": "Issue summary 8",
+        "issuetype": {
+          "self": "https://example.atlassian.net/rest/api/2/issuetype/10094",
+          "id": "10094",
+          "description": "Short placeholder text",
+          "iconUrl": "https://example.atlassian.net/avatar",
+          "name": "AGILE Requirement",
+          "subtask": false,
+          "avatarId": 10300,
+          "hierarchyLevel": 0
+        },
+        "assignee": {
+          "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+          "accountId": "557058:00000000-0000-0000-0000-000000000001",
+          "emailAddress": "user1@example.com",
+          "avatarUrls": {
+            "48x48": "https://example.atlassian.net/avatar",
+            "24x24": "https://example.atlassian.net/avatar",
+            "16x16": "https://example.atlassian.net/avatar",
+            "32x32": "https://example.atlassian.net/avatar"
+          },
+          "displayName": "User 1",
+          "active": true,
+          "timeZone": "Europe/Bucharest",
+          "accountType": "atlassian"
+        },
+        "priority": {
+          "self": "https://example.atlassian.net/rest/api/2/priority/10002",
+          "iconUrl": "https://example.atlassian.net/images/icons/priorities/major.svg",
+          "name": "Major",
+          "id": "10002"
+        },
+        "updated": "2026-12-09T11:19:51.101+0200",
+        "status": {
+          "self": "https://example.atlassian.net/rest/api/2/status/10029",
+          "description": "Short placeholder text",
+          "iconUrl": "https://example.atlassian.net/images/icons/statuses/generic.png",
+          "name": "Ready for Development",
+          "id": "10029",
+          "statusCategory": {
+            "self": "https://example.atlassian.net/rest/api/2/statuscategory/4",
+            "id": 4,
+            "key": "indeterminate",
+            "colorName": "yellow",
+            "name": "In Progress"
+          }
+        }
+      }
+    }
+  ],
+  "nextPageToken": "page-token-5",
+  "isLast": false
+}

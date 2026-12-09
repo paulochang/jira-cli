@@ -10,7 +10,7 @@ import (
 )
 
 func clearEnv(t *testing.T) {
-	for _, k := range []string{"JIRA_URL", "JIRA_TOKEN", "JIRA_USER", "JIRA_PASSWORD", "JIRA_CA_FILE", "JIRA_INSECURE"} {
+	for _, k := range []string{"JIRA_URL", "JIRA_API_URL", "JIRA_EMAIL", "JIRA_TOKEN", "TEMPO_TOKEN", "TEMPO_URL", "JIRA_CA_FILE", "JIRA_INSECURE"} {
 		t.Setenv(k, "")
 	}
 }
@@ -45,14 +45,14 @@ func TestEnvOverridesFile(t *testing.T) {
 	clearEnv(t)
 	p := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("JIRA_CONFIG", p)
-	if _, err := config.Save(&config.Config{URL: "https://file.example/", Token: "filetok", Username: "fileuser"}); err != nil {
+	if _, err := config.Save(&config.Config{URL: "https://file.example/", Token: "filetok", Email: "file@x"}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.URL != "https://file.example" || c.Token != "filetok" || c.Username != "fileuser" {
+	if c.URL != "https://file.example" || c.Token != "filetok" || c.Email != "file@x" {
 		t.Errorf("file values: %+v", c)
 	}
 
@@ -63,7 +63,7 @@ func TestEnvOverridesFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.URL != "https://env.example" || c.Token != "envtok" || c.Username != "fileuser" || !c.Insecure {
+	if c.URL != "https://env.example" || c.Token != "envtok" || c.Email != "" || !c.Insecure {
 		t.Errorf("env overlay: %+v", c)
 	}
 }
@@ -86,20 +86,20 @@ func TestLoadFileIgnoresEnvironment(t *testing.T) {
 	}
 	t.Setenv("JIRA_URL", "https://env")
 	t.Setenv("JIRA_TOKEN", "env-token")
-	t.Setenv("JIRA_USER", "env-user")
+	t.Setenv("JIRA_EMAIL", "env@x")
 
 	f, err := config.LoadFile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.URL != "https://file" || f.Token != "file-token" || f.Username != "" {
+	if f.URL != "https://file" || f.Token != "file-token" || f.Email != "" {
 		t.Fatalf("LoadFile = %+v", f)
 	}
 	l, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.URL != "https://env" || l.Token != "env-token" || l.Username != "env-user" {
+	if l.URL != "https://env" || l.Token != "env-token" || l.Email != "env@x" {
 		t.Fatalf("Load = %+v", l)
 	}
 }
@@ -108,19 +108,19 @@ func TestLoadTrimsEnvironmentValues(t *testing.T) {
 	clearEnv(t)
 	p := filepath.Join(t.TempDir(), "config.json")
 	t.Setenv("JIRA_CONFIG", p)
-	if _, err := config.Save(&config.Config{URL: "https://file.example", Token: "filetok", Username: "fileuser"}); err != nil {
+	if _, err := config.Save(&config.Config{URL: "https://file.example", Token: "filetok", Email: "file@x"}); err != nil {
 		t.Fatal(err)
 	}
 	// CRLF line endings and an all-whitespace value (which must not clear the file's).
 	t.Setenv("JIRA_URL", "https://env.example/\r")
 	t.Setenv("JIRA_TOKEN", "  envtok\r\n")
-	t.Setenv("JIRA_USER", " \r")
+	t.Setenv("JIRA_EMAIL", " \r")
 	t.Setenv("JIRA_INSECURE", "true\r")
 	c, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.URL != "https://env.example" || c.Token != "envtok" || c.Username != "fileuser" || !c.Insecure {
+	if c.URL != "https://env.example" || c.Token != "envtok" || c.Email != "" || !c.Insecure {
 		t.Errorf("Load = %+v", c)
 	}
 }
@@ -201,22 +201,57 @@ func TestSaveKeepsSymlink(t *testing.T) {
 	}
 }
 
-func TestPasswordKeepsSpacesDropsCR(t *testing.T) {
+func TestCloudEnvOverlay(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("JIRA_CONFIG", filepath.Join(t.TempDir(), "none.json"))
-	t.Setenv("JIRA_PASSWORD", " s3cret \r")
-	t.Setenv("JIRA_USER", " bob \r")
-	t.Setenv("JIRA_URL", " https://j.example/ \r\n")
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("JIRA_CONFIG", p)
+	os.WriteFile(p, []byte(`{"url":"https://x.atlassian.net","api_url":"https://api.atlassian.com/ex/jira/abc","email":"f@x","tempo_token":"ftempo"}`), 0o600)
 	c, err := config.Load()
-	if err != nil {
+	if err != nil || c.APIURL != "https://api.atlassian.com/ex/jira/abc" || c.TempoToken != "ftempo" || c.TempoURL != "" {
+		t.Fatalf("file: %+v %v", c, err)
+	}
+	t.Setenv("JIRA_API_URL", " https://gw.example/ex/jira/z/\r")
+	t.Setenv("TEMPO_TOKEN", "etempo\r\n")
+	t.Setenv("TEMPO_URL", "http://127.0.0.1:9/4/")
+	t.Setenv("JIRA_EMAIL", "e@x")
+	c, _ = config.Load()
+	if c.APIURL != "https://gw.example/ex/jira/z" || c.TempoToken != "etempo" || c.TempoURL != "http://127.0.0.1:9/4" || c.Email != "e@x" {
+		t.Errorf("env: %+v", c)
+	}
+	// TempoURL is env-only: it is never written to the file.
+	if _, err := config.Save(c); err != nil {
 		t.Fatal(err)
 	}
-	if c.Password != " s3cret " || c.Username != "bob" || c.URL != "https://j.example" {
-		t.Errorf("got %q %q %q", c.Password, c.Username, c.URL)
+	if data, _ := os.ReadFile(p); strings.Contains(string(data), "127.0.0.1:9") {
+		t.Errorf("TEMPO_URL saved: %s", data)
 	}
-	t.Setenv("JIRA_PASSWORD", "pw\r\n")
-	if c, _ = config.Load(); c.Password != "pw" {
-		t.Errorf("crlf password %q", c.Password)
+}
+
+func TestSavedGatewayIsDroppedForAnotherSite(t *testing.T) {
+	clearEnv(t)
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("JIRA_CONFIG", p)
+	os.WriteFile(p, []byte(`{"url":"https://x.atlassian.net","api_url":"https://api.atlassian.com/ex/jira/abc"}`), 0o600)
+	t.Setenv("JIRA_URL", "https://y.atlassian.net")
+	if c, _ := config.Load(); c.APIURL != "" {
+		t.Errorf("api_url kept for another site: %q", c.APIURL)
+	}
+	t.Setenv("JIRA_URL", "https://X.atlassian.net/")
+	if c, _ := config.Load(); c.APIURL == "" {
+		t.Error("api_url dropped for the same site")
+	}
+}
+
+func TestOldPasswordFieldsAreIgnored(t *testing.T) {
+	clearEnv(t)
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("JIRA_CONFIG", p)
+	os.WriteFile(p, []byte(`{"url":"https://x","username":"u","password":"p"}`), 0o600)
+	t.Setenv("JIRA_USER", "u")
+	t.Setenv("JIRA_PASSWORD", "p")
+	c, err := config.Load()
+	if err != nil || c.Email != "" || c.Token != "" {
+		t.Errorf("%+v %v", c, err)
 	}
 }
 
@@ -230,5 +265,42 @@ func TestPathTrimsJiraConfig(t *testing.T) {
 	t.Setenv("HOME", "/h")
 	if got, _ := config.Path(); got != filepath.Join("/h", ".config", "jira-cli", "config.json") {
 		t.Errorf("default path %q", got)
+	}
+}
+
+func TestOtherSiteGetsNoSavedCredentials(t *testing.T) {
+	clearEnv(t)
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("JIRA_CONFIG", p)
+	os.WriteFile(p, []byte(`{"url":"https://a.atlassian.net","email":"a@x","token":"atok","tempo_token":"ttok","token_in_keychain":true,"tempo_token_in_keychain":true}`), 0o600)
+	t.Setenv("JIRA_URL", "https://b.atlassian.net")
+	c, err := config.Load()
+	if err != nil || c.Email != "" || c.Token != "" || c.TempoToken != "" || c.TokenInKeychain || c.TempoTokenInKeychain {
+		t.Fatalf("%+v %v", c, err)
+	}
+	// Values the environment supplies are kept.
+	t.Setenv("JIRA_EMAIL", "b@x")
+	t.Setenv("JIRA_TOKEN", "btok")
+	if c, _ = config.Load(); c.Email != "b@x" || c.Token != "btok" || c.TempoToken != "" {
+		t.Errorf("%+v", c)
+	}
+}
+
+func TestURLsMustBeHTTPSExceptLoopback(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("JIRA_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	for _, ok := range []string{"https://x.atlassian.net", "http://127.0.0.1:8080", "http://localhost:1", "http://[::1]:2"} {
+		t.Setenv("JIRA_URL", ok)
+		if _, err := config.Load(); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, name := range []string{"JIRA_URL", "JIRA_API_URL", "TEMPO_URL"} {
+		clearEnv(t)
+		t.Setenv("JIRA_URL", "https://x.atlassian.net")
+		t.Setenv(name, "http://evil.example.com")
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }

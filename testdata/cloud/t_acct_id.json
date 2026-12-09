@@ -1,0 +1,24 @@
+{
+  "self": "https://api.tempo.io/4/accounts/1",
+  "key": "HR",
+  "id": 1,
+  "name": "Account 1",
+  "status": "OPEN",
+  "global": false,
+  "lead": {
+    "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000009",
+    "accountId": "557058:00000000-0000-0000-0000-000000000009"
+  },
+  "category": {
+    "self": "https://api.tempo.io/4/account-categories/Internal",
+    "key": "Internal",
+    "id": 2,
+    "name": "Internal",
+    "type": {
+      "name": "Internal"
+    }
+  },
+  "links": {
+    "self": "https://api.tempo.io/4/accounts/HR/links"
+  }
+}

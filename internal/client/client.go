@@ -1,4 +1,4 @@
-// Package client is a minimal Jira Server/Data Center 9.x REST v2 client.
+// Package client is a minimal Jira Cloud REST v2 and Tempo Cloud client.
 package client
 
 import (
@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -23,21 +24,55 @@ import (
 	"github.com/paulochang/jira-cli/internal/config"
 )
 
+// Client talks to two hosts: Jira (Basic email:token, on the site or on the
+// Atlassian gateway) and Tempo (Bearer token). Each request picks its
+// credentials from the target it is sent to, so neither secret can reach the
+// other host.
 type Client struct {
-	BaseURL  string
-	Token    string
-	Username string
-	Password string
-	HTTP     *http.Client // JSON requests; has a total-duration timeout
-	upload   *http.Client // same transport, no total timeout (slow uploads must not be killed)
+	BaseURL    string // Jira base: the site, or the gateway once api_url is set or resolved
+	Email      string
+	Token      string
+	TempoBase  string // Tempo API base (default DefaultTempoBase)
+	TempoToken string
+	HTTP       *http.Client // JSON requests; has a total-duration timeout
+	upload     *http.Client // same transport, no total timeout (slow uploads must not be killed)
+
+	tc tempoCache // answers reused within one run (see tempo.go)
+
+	site    string // the configured site; BaseURL's origin until the route changes
+	settled bool   // the Jira route is final: api_url set, resolved, or the site accepted the token
 }
 
-// Error is a parsed Jira error response.
+// DefaultTempoBase is the Tempo Cloud API.
+const DefaultTempoBase = "https://api.tempo.io/4"
+
+// GatewayBase is the Atlassian gateway; the Jira target becomes
+// GatewayBase + "/" + cloudId when the site rejects the token. A variable so
+// tests can point it at a fake.
+var GatewayBase = "https://api.atlassian.com/ex/jira"
+
+// target selects the host and credentials of a request.
+type target int
+
+const (
+	jiraTarget target = iota
+	tempoTarget
+)
+
+func (t target) String() string {
+	if t == tempoTarget {
+		return "tempo"
+	}
+	return "jira"
+}
+
+// Error is a parsed Jira or Tempo error response.
 type Error struct {
 	Status   int
 	Messages []string
 	Fields   map[string]string
 	Raw      string
+	Service  string // "jira" (default) or "tempo"
 }
 
 func (e *Error) Error() string {
@@ -58,19 +93,34 @@ func (e *Error) Error() string {
 	if msg == "" {
 		msg = http.StatusText(e.Status)
 	}
-	if msg == "" {
-		return fmt.Sprintf("jira: HTTP %d", e.Status)
+	svc := e.Service
+	if svc == "" {
+		svc = "jira"
 	}
-	return fmt.Sprintf("jira: HTTP %d: %s", e.Status, msg)
+	if msg == "" { // an unknown status with no body
+		return fmt.Sprintf("%s: HTTP %d", svc, e.Status)
+	}
+	return fmt.Sprintf("%s: HTTP %d: %s", svc, e.Status, msg)
 }
 
 func New(cfg *config.Config) (*Client, error) {
 	if cfg.URL == "" {
 		return nil, fmt.Errorf("no Jira URL configured (set JIRA_URL or run `jira login`)")
 	}
-	if cfg.Token == "" && cfg.Username == "" {
+	if cfg.Token == "" {
 		return nil, fmt.Errorf("no credentials configured (set JIRA_TOKEN or run `jira login`)")
 	}
+	if cfg.Email == "" {
+		return nil, fmt.Errorf("no Jira email configured (set JIRA_EMAIL or run `jira login`)")
+	}
+	for name, u := range map[string]string{"JIRA_URL": cfg.URL, "JIRA_API_URL": cfg.APIURL, "TEMPO_URL": cfg.TempoURL} {
+		if err := config.CheckURL(name, u); err != nil {
+			return nil, err
+		}
+	}
+	// --insecure and --ca-file apply to every host (site, gateway, Tempo): they
+	// exist for corporate TLS proxies. A configured api_url also means no site
+	// fallback: an unscoped token needs the site, so leave api_url empty then.
 	tlsCfg := &tls.Config{InsecureSkipVerify: cfg.Insecure}
 	if cfg.CAFile != "" {
 		pem, err := os.ReadFile(cfg.CAFile)
@@ -93,55 +143,206 @@ func New(cfg *config.Config) (*Client, error) {
 	tr.ResponseHeaderTimeout = 60 * time.Second
 	// Following a 301/302/303 would replay a POST/PUT as a bodyless GET
 	// and report success, so surface redirects as errors instead.
-	return &Client{
-		BaseURL:  cfg.URL,
-		Token:    cfg.Token,
-		Username: cfg.Username,
-		Password: cfg.Password,
-		HTTP:     &http.Client{Timeout: 60 * time.Second, Transport: tr, CheckRedirect: noRedirect},
-		upload:   &http.Client{Transport: tr, CheckRedirect: noRedirect},
-	}, nil
+	c := &Client{
+		BaseURL:    cfg.URL,
+		Email:      cfg.Email,
+		Token:      cfg.Token,
+		TempoBase:  DefaultTempoBase,
+		TempoToken: cfg.TempoToken,
+		HTTP:       &http.Client{Timeout: 60 * time.Second, Transport: tr, CheckRedirect: noRedirect},
+		upload:     &http.Client{Transport: tr, CheckRedirect: noRedirect},
+		site:       cfg.URL,
+	}
+	if cfg.TempoURL != "" {
+		c.TempoBase = cfg.TempoURL
+	}
+	if cfg.APIURL != "" {
+		c.BaseURL, c.settled = cfg.APIURL, true
+	}
+	return c, nil
 }
 
 // noRedirect makes an http.Client hand back a 3xx response instead of following it.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-func (c *Client) authorize(req *http.Request) {
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	} else {
-		req.SetBasicAuth(c.Username, c.Password)
-	}
+// JiraBase is the base URL Jira requests go to now. It changes to the gateway
+// when the first request finds the site rejecting the token.
+func (c *Client) JiraBase() string { return c.BaseURL }
+
+// Gateway reports whether Jira requests go through the Atlassian gateway
+// instead of the site.
+func (c *Client) Gateway() bool {
+	return c.site != "" && !config.SameServer(c.BaseURL, c.site)
 }
 
-// Do sends a JSON request. body and out may be nil.
+// HasTempoToken reports whether a Tempo token is configured.
+func (c *Client) HasTempoToken() bool { return c.TempoToken != "" }
+
+// RequireTempo returns the missing-token error when no Tempo token is
+// configured, so a command can fail before it sends anything.
+func (c *Client) RequireTempo() error {
+	if c.TempoToken == "" {
+		return errNoTempoToken
+	}
+	return nil
+}
+
+// errNoTempoToken is returned for a Tempo request without a token.
+var errNoTempoToken = fmt.Errorf("no Tempo token configured (run 'jira login --tempo-token-stdin')")
+
+// authorize sets the credentials of the request's target.
+func (c *Client) authorize(req *http.Request, t target) error {
+	if t == tempoTarget {
+		if c.TempoToken == "" {
+			return errNoTempoToken
+		}
+		req.Header.Set("Authorization", "Bearer "+c.TempoToken)
+		return nil
+	}
+	if c.Email == "" {
+		return fmt.Errorf("no Jira email configured (set JIRA_EMAIL or run `jira login`)")
+	}
+	req.SetBasicAuth(c.Email, c.Token)
+	return nil
+}
+
+func (c *Client) base(t target) string {
+	if t == tempoTarget {
+		if c.TempoBase != "" {
+			return c.TempoBase
+		}
+		return DefaultTempoBase
+	}
+	return c.BaseURL
+}
+
+// Do sends a JSON request to Jira. body and out may be nil.
 func (c *Client) Do(method, path string, query url.Values, body, out any) error {
-	var rdr io.Reader
+	return c.do(jiraTarget, method, path, query, body, out)
+}
+
+// DoTempo sends a JSON request to the Tempo API (base TempoBase, Bearer token).
+func (c *Client) DoTempo(method, path string, query url.Values, body, out any) error {
+	return c.do(tempoTarget, method, path, query, body, out)
+}
+
+func (c *Client) do(t target, method, path string, query url.Values, body, out any) error {
+	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		rdr = bytes.NewReader(b)
+		payload = b
 	}
-	u := c.BaseURL + path
-	if len(query) > 0 {
-		u += "?" + query.Encode()
+	newReq := func() (*http.Request, error) {
+		u := c.base(t) + path
+		if len(query) > 0 {
+			u += "?" + query.Encode()
+		}
+		var rdr io.Reader
+		if payload != nil {
+			rdr = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequest(method, u, rdr)
+		if err != nil {
+			return nil, err
+		}
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return req, nil
 	}
-	req, err := http.NewRequest(method, u, rdr)
+	req, err := newReq()
 	if err != nil {
 		return err
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	err = c.send(c.jsonClient(), t, req, out)
+	if t == jiraTarget {
+		err = c.settleRoute(err, func() error {
+			req, err := newReq()
+			if err != nil {
+				return err
+			}
+			return c.send(c.jsonClient(), t, req, out)
+		})
 	}
-	return c.send(c.HTTP, req, out)
+	return err
+}
+
+// settleRoute is the route resolution. Without a settled route, a 401 from the
+// site makes it look up the cloudId (unauthenticated), switch to the gateway
+// and retry once; any other answer from the site settles the route as it is.
+// If the gateway doesn't help either, the route goes back to the site.
+func (c *Client) settleRoute(err error, retry func() error) error {
+	if c.settled {
+		return err
+	}
+	var e *Error
+	if !errors.As(err, &e) || e.Status != 401 {
+		// Settle only on a definite answer: success, or a client error that is
+		// not transient. 5xx, 408, 429 and network errors say nothing about the route.
+		if err == nil || (errors.As(err, &e) && e.Status >= 400 && e.Status < 500 && e.Status != 408 && e.Status != 429) {
+			c.settled = true
+		}
+		return err
+	}
+	c.settled = true // one attempt per run, whatever happens
+	site := c.BaseURL
+	gw, gerr := c.gatewayURL(site)
+	if gerr != nil {
+		return err // not a Cloud site, or no tenant info: the 401 stands
+	}
+	c.BaseURL = gw
+	rerr := retry()
+	var re *Error
+	if errors.As(rerr, &re) && re.Status == 401 && !strings.Contains(re.Error(), scopeMismatch) {
+		c.BaseURL = site // the gateway rejects the credentials too
+	}
+	return rerr
+}
+
+const scopeMismatch = "scope does not match"
+
+var cloudIDRe = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+
+// gatewayURL fetches <site>/_edge/tenant_info, without credentials, and builds
+// the gateway URL from its cloudId.
+func (c *Client) gatewayURL(site string) (string, error) {
+	req, err := http.NewRequest("GET", strings.TrimRight(site, "/")+"/_edge/tenant_info", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.jsonClient().Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	var ti struct {
+		CloudID string `json:"cloudId"`
+	}
+	if resp.StatusCode != 200 || json.Unmarshal(data, &ti) != nil || !cloudIDRe.MatchString(ti.CloudID) {
+		return "", fmt.Errorf("no tenant info at %s", site)
+	}
+	return strings.TrimRight(GatewayBase, "/") + "/" + ti.CloudID, nil
 }
 
 // Upload attaches size bytes read from r as a multipart "file" part (needs the
 // XSRF opt-out header). The body is streamed with an exact Content-Length, so
-// the request is not chunked and the file is never held in memory.
+// the request is not chunked and the file is never held in memory. The body
+// can't be replayed, so an unsettled Jira route is resolved first with a
+// cheap GET myself.
 func (c *Client) Upload(path, filename string, r io.Reader, size int64) error {
+	if !c.settled {
+		if err := c.Do("GET", "/rest/api/2/myself", nil, nil, nil); err != nil {
+			return err
+		}
+	}
 	// Write the part header and the trailer into a scratch buffer to learn their exact sizes.
 	var scratch bytes.Buffer
 	mw := multipart.NewWriter(&scratch)
@@ -162,7 +363,16 @@ func (c *Client) Upload(path, filename string, r io.Reader, size int64) error {
 	req.ContentLength = int64(len(head)) + size + int64(len(tail))
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	req.Header.Set("X-Atlassian-Token", "no-check")
-	return c.send(c.uploadClient(), req, nil)
+	return c.send(c.uploadClient(), jiraTarget, req, nil)
+}
+
+// jsonClient returns HTTP, or a redirect-refusing default for a Client built
+// without New.
+func (c *Client) jsonClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 60 * time.Second, CheckRedirect: noRedirect}
 }
 
 // uploadClient returns the client for uploads: the same transport as HTTP but
@@ -178,8 +388,10 @@ func (c *Client) uploadClient() *http.Client {
 	return &http.Client{Transport: c.HTTP.Transport, CheckRedirect: noRedirect}
 }
 
-func (c *Client) send(hc *http.Client, req *http.Request, out any) error {
-	c.authorize(req)
+func (c *Client) send(hc *http.Client, t target, req *http.Request, out any) error {
+	if err := c.authorize(req, t); err != nil {
+		return err
+	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -191,7 +403,8 @@ func (c *Client) send(hc *http.Client, req *http.Request, out any) error {
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		e := parseError(resp.StatusCode, resp.Header, data)
+		e := parseError(resp.StatusCode, data)
+		e.Service = t.String()
 		if loc := resp.Header.Get("Location"); resp.StatusCode < 400 && loc != "" {
 			e.Messages = append(e.Messages, "redirected to "+loc+" (check the Jira URL)")
 		}
@@ -205,10 +418,10 @@ func (c *Client) send(hc *http.Client, req *http.Request, out any) error {
 		bad = !json.Valid(data)
 	}
 	if bad {
-		// Typically a captive portal, SSO page or wrong JIRA_URL answering 200 with HTML.
+		// Typically a captive portal, SSO page or wrong site URL answering 200 with HTML.
 		ct, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
-		return fmt.Errorf("jira: %s %s: HTTP %d but response is not JSON (%s): %s",
-			req.Method, req.URL.Path, resp.StatusCode, strings.TrimSpace(ct), bodySummary(data, 200))
+		return fmt.Errorf("%s: %s %s: HTTP %d but response is not JSON (%s): %s",
+			t, req.Method, req.URL.Path, resp.StatusCode, strings.TrimSpace(ct), bodySummary(data, 200))
 	}
 	return nil
 }
@@ -240,37 +453,53 @@ func snippet(s string, max int) string {
 	return s[:cut] + "..."
 }
 
-func parseError(status int, hdr http.Header, data []byte) *Error {
+// parseError understands Jira's {errorMessages, errors{field: msg}}, Cloud's
+// {code, message} and Tempo's {errors:[{message}]}; anything else (proxy, login
+// page) is summarised, never dumped.
+func parseError(status int, data []byte) *Error {
 	e := &Error{Status: status, Raw: string(data)}
 	var p struct {
-		ErrorMessages []string          `json:"errorMessages"`
-		Errors        map[string]string `json:"errors"`
-		Message       string            `json:"message"`
+		ErrorMessages []string        `json:"errorMessages"`
+		Errors        json.RawMessage `json:"errors"`
+		Message       string          `json:"message"`
 	}
 	if json.Unmarshal(data, &p) == nil {
 		e.Messages = p.ErrorMessages
-		e.Fields = p.Errors
+		var fields map[string]string
+		var list []struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(p.Errors, &fields) == nil {
+			e.Fields = fields
+		} else if json.Unmarshal(p.Errors, &list) == nil {
+			for _, m := range list {
+				if m.Message != "" {
+					e.Messages = append(e.Messages, m.Message)
+				}
+			}
+		}
 		if p.Message != "" {
 			e.Messages = append(e.Messages, p.Message)
 		}
 	}
-	if len(e.Messages) == 0 && len(e.Fields) == 0 {
-		// Not a Jira JSON error (proxy, login page, ...): don't dump the raw body.
-		if reason := strings.TrimSpace(hdr.Get("X-Authentication-Denied-Reason")); reason != "" {
-			e.Messages = []string{snippet(reason, 200)}
-		} else if len(bytes.TrimSpace(data)) > 0 {
-			e.Messages = []string{bodySummary(data, 200)}
-		}
+	if len(e.Messages) == 0 && len(e.Fields) == 0 && len(bytes.TrimSpace(data)) > 0 {
+		e.Messages = []string{bodySummary(data, 200)}
 	}
 	if status == 401 {
-		// Always carry the hint, whatever filled Messages (an SSO login page's
+		// Always carry a hint, whatever filled Messages (an SSO login page's
 		// title says nothing about credentials), but never twice.
-		const hint = "unauthorized (check token/credentials)"
-		if len(e.Messages) == 0 {
-			e.Messages = []string{hint}
-		} else if !strings.Contains(strings.Join(e.Messages, "; "), "check token/credentials") {
+		joined := strings.Join(e.Messages, "; ")
+		switch {
+		case strings.Contains(joined, scopeMismatch):
+			const hint = "token lacks the scope for this API (recreate the API token with the needed scopes)"
 			e.Messages[0] = hint + ": " + e.Messages[0]
+		case len(e.Messages) == 0:
+			e.Messages = []string{credentialsHint}
+		case !strings.Contains(joined, "check token/credentials"):
+			e.Messages[0] = credentialsHint + ": " + e.Messages[0]
 		}
 	}
 	return e
 }
+
+const credentialsHint = "unauthorized (check token/credentials)"

@@ -1,0 +1,68 @@
+{
+  "self": "https://api.tempo.io/4/worklogs/search?offset=0&limit=50",
+  "metadata": {
+    "count": 2,
+    "offset": 0,
+    "limit": 50
+  },
+  "results": [
+    {
+      "self": "https://api.tempo.io/4/worklogs/5141625",
+      "tempoWorklogId": 5141625,
+      "issue": {
+        "self": "https://example.atlassian.net/rest/api/2/issue/239165",
+        "id": 239165
+      },
+      "timeSpentSeconds": 23400,
+      "billableSeconds": 23400,
+      "startDate": "2026-12-01",
+      "startTime": "08:00:00",
+      "startDateTimeUtc": "2026-12-01T07:00:00Z",
+      "description": "**ACM-1** placeholder note\n**ACM-2** another note",
+      "createdAt": "2026-12-02T14:13:45Z",
+      "updatedAt": "2026-12-02T14:13:45Z",
+      "author": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+        "accountId": "557058:00000000-0000-0000-0000-000000000001"
+      },
+      "attributes": {
+        "self": "https://api.tempo.io/4/worklogs/5141625/work-attribute-values",
+        "values": [
+          {
+            "key": "_Contract_",
+            "value": "1000000001"
+          }
+        ]
+      }
+    },
+    {
+      "self": "https://api.tempo.io/4/worklogs/5141626",
+      "tempoWorklogId": 5141626,
+      "issue": {
+        "self": "https://example.atlassian.net/rest/api/2/issue/239605",
+        "id": 239605
+      },
+      "timeSpentSeconds": 5400,
+      "billableSeconds": 5400,
+      "startDate": "2026-12-01",
+      "startTime": "14:30:00",
+      "startDateTimeUtc": "2026-12-01T13:30:00Z",
+      "description": "**ACM-1** placeholder note\n**ACM-2** another note",
+      "createdAt": "2026-12-02T14:14:04Z",
+      "updatedAt": "2026-12-02T14:14:04Z",
+      "author": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+        "accountId": "557058:00000000-0000-0000-0000-000000000001"
+      },
+      "attributes": {
+        "self": "https://api.tempo.io/4/worklogs/5141626/work-attribute-values",
+        "values": [
+          {
+            "key": "_Contract_",
+            "value": "1000000001"
+          }
+        ]
+      }
+    }
+  ]
+}

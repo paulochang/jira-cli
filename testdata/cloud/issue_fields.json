@@ -1,0 +1,446 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "239284",
+  "self": "https://example.atlassian.net/rest/api/2/issue/239284",
+  "key": "ACM-10005",
+  "fields": {
+    "summary": "Issue summary 2",
+    "parent": {
+      "id": "236608",
+      "key": "ACM-6560",
+      "self": "https://example.atlassian.net/rest/api/2/issue/236608",
+      "fields": {
+        "summary": "Issue summary 3",
+        "status": {
+          "self": "https://example.atlassian.net/rest/api/2/status/3",
+          "description": "Short placeholder text",
+          "iconUrl": "https://example.atlassian.net/images/icons/statuses/inprogress.png",
+          "name": "In Progress",
+          "id": "3",
+          "statusCategory": {
+            "self": "https://example.atlassian.net/rest/api/2/statuscategory/4",
+            "id": 4,
+            "key": "indeterminate",
+            "colorName": "yellow",
+            "name": "In Progress"
+          }
+        },
+        "priority": {
+          "self": "https://example.atlassian.net/rest/api/2/priority/10002",
+          "iconUrl": "https://example.atlassian.net/images/icons/priorities/major.svg",
+          "name": "Major",
+          "id": "10002"
+        },
+        "issuetype": {
+          "self": "https://example.atlassian.net/rest/api/2/issuetype/10000",
+          "id": "10000",
+          "description": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+          "iconUrl": "https://example.atlassian.net/images/icons/issuetypes/epic.svg",
+          "name": "Epic",
+          "subtask": false,
+          "hierarchyLevel": 1
+        }
+      }
+    },
+    "attachment": [
+      {
+        "self": "https://example.atlassian.net/rest/api/2/attachment/90004",
+        "id": "90004",
+        "filename": "file1.png",
+        "author": {
+          "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000003",
+          "accountId": "557058:00000000-0000-0000-0000-000000000003",
+          "emailAddress": "user3@example.com",
+          "avatarUrls": {
+            "48x48": "https://example.atlassian.net/avatar",
+            "24x24": "https://example.atlassian.net/avatar",
+            "16x16": "https://example.atlassian.net/avatar",
+            "32x32": "https://example.atlassian.net/avatar"
+          },
+          "displayName": "User 3",
+          "active": true,
+          "timeZone": "Europe/Bucharest",
+          "accountType": "atlassian"
+        },
+        "created": "2026-08-20T11:33:58.612+0300",
+        "size": 17280,
+        "mimeType": "image/png",
+        "content": "https://example.atlassian.net/rest/api/2/attachment/content/90004",
+        "thumbnail": "https://example.atlassian.net/rest/api/2/attachment/thumbnail/90004"
+      },
+      {
+        "self": "https://example.atlassian.net/rest/api/2/attachment/90003",
+        "id": "90003",
+        "filename": "file2.png",
+        "author": {
+          "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000003",
+          "accountId": "557058:00000000-0000-0000-0000-000000000003",
+          "emailAddress": "user3@example.com",
+          "avatarUrls": {
+            "48x48": "https://example.atlassian.net/avatar",
+            "24x24": "https://example.atlassian.net/avatar",
+            "16x16": "https://example.atlassian.net/avatar",
+            "32x32": "https://example.atlassian.net/avatar"
+          },
+          "displayName": "User 3",
+          "active": true,
+          "timeZone": "Europe/Bucharest",
+          "accountType": "atlassian"
+        },
+        "created": "2026-08-20T11:33:43.184+0300",
+        "size": 13339,
+        "mimeType": "image/png",
+        "content": "https://example.atlassian.net/rest/api/2/attachment/content/90003",
+        "thumbnail": "https://example.atlassian.net/rest/api/2/attachment/thumbnail/90003"
+      },
+      {
+        "self": "https://example.atlassian.net/rest/api/2/attachment/488654",
+        "id": "488654",
+        "filename": "file3.png",
+        "author": {
+          "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+          "accountId": "557058:00000000-0000-0000-0000-000000000001",
+          "emailAddress": "user1@example.com",
+          "avatarUrls": {
+            "48x48": "https://example.atlassian.net/avatar",
+            "24x24": "https://example.atlassian.net/avatar",
+            "16x16": "https://example.atlassian.net/avatar",
+            "32x32": "https://example.atlassian.net/avatar"
+          },
+          "displayName": "User 1",
+          "active": true,
+          "timeZone": "Europe/Bucharest",
+          "accountType": "atlassian"
+        },
+        "created": "2026-12-02T16:59:01.271+0200",
+        "size": 403583,
+        "mimeType": "text/csv",
+        "content": "https://example.atlassian.net/rest/api/2/attachment/content/488654",
+        "thumbnail": "https://example.atlassian.net/rest/api/2/attachment/thumbnail/488654"
+      }
+    ],
+    "subtasks": [],
+    "description": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+    "comment": {
+      "comments": [
+        {
+          "self": "https://example.atlassian.net/rest/api/2/issue/239284/comment/331567",
+          "id": "331567",
+          "author": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000003",
+            "accountId": "557058:00000000-0000-0000-0000-000000000003",
+            "emailAddress": "user3@example.com",
+            "avatarUrls": {
+              "48x48": "https://example.atlassian.net/avatar",
+              "24x24": "https://example.atlassian.net/avatar",
+              "16x16": "https://example.atlassian.net/avatar",
+              "32x32": "https://example.atlassian.net/avatar"
+            },
+            "displayName": "User 3",
+            "active": true,
+            "timeZone": "Europe/Bucharest",
+            "accountType": "atlassian"
+          },
+          "body": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+          "updateAuthor": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000003",
+            "accountId": "557058:00000000-0000-0000-0000-000000000003",
+            "emailAddress": "user3@example.com",
+            "avatarUrls": {
+              "48x48": "https://example.atlassian.net/avatar",
+              "24x24": "https://example.atlassian.net/avatar",
+              "16x16": "https://example.atlassian.net/avatar",
+              "32x32": "https://example.atlassian.net/avatar"
+            },
+            "displayName": "User 3",
+            "active": true,
+            "timeZone": "Europe/Bucharest",
+            "accountType": "atlassian"
+          },
+          "created": "2026-08-20T11:34:37.047+0300",
+          "updated": "2026-08-20T11:35:07.517+0300",
+          "jsdPublic": true
+        },
+        {
+          "self": "https://example.atlassian.net/rest/api/2/issue/239284/comment/331566",
+          "id": "331566",
+          "author": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+            "accountId": "557058:00000000-0000-0000-0000-000000000004",
+            "emailAddress": "user4@example.com",
+            "avatarUrls": {
+              "48x48": "https://example.atlassian.net/avatar",
+              "24x24": "https://example.atlassian.net/avatar",
+              "16x16": "https://example.atlassian.net/avatar",
+              "32x32": "https://example.atlassian.net/avatar"
+            },
+            "displayName": "User 4",
+            "active": true,
+            "timeZone": "Europe/Bucharest",
+            "accountType": "atlassian"
+          },
+          "body": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+          "updateAuthor": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+            "accountId": "557058:00000000-0000-0000-0000-000000000004",
+            "emailAddress": "user4@example.com",
+            "avatarUrls": {
+              "48x48": "https://example.atlassian.net/avatar",
+              "24x24": "https://example.atlassian.net/avatar",
+              "16x16": "https://example.atlassian.net/avatar",
+              "32x32": "https://example.atlassian.net/avatar"
+            },
+            "displayName": "User 4",
+            "active": true,
+            "timeZone": "Europe/Bucharest",
+            "accountType": "atlassian"
+          },
+          "created": "2026-10-13T17:54:47.033+0300",
+          "updated": "2026-10-13T17:54:47.033+0300",
+          "jsdPublic": true
+        },
+        {
+          "self": "https://example.atlassian.net/rest/api/2/issue/239284/comment/331565",
+          "id": "331565",
+          "author": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+            "accountId": "557058:00000000-0000-0000-0000-000000000004",
+            "emailAddress": "user4@example.com",
+            "avatarUrls": {
+              "48x48": "https://example.atlassian.net/avatar",
+              "24x24": "https://example.atlassian.net/avatar",
+              "16x16": "https://example.atlassian.net/avatar",
+              "32x32": "https://example.atlassian.net/avatar"
+            },
+            "displayName": "User 4",
+            "active": true,
+            "timeZone": "Europe/Bucharest",
+            "accountType": "atlassian"
+          },
+          "body": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+          "updateAuthor": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000004",
+            "accountId": "557058:00000000-0000-0000-0000-000000000004",
+            "emailAddress": "user4@example.com",
+            "avatarUrls": {
+              "48x48": "https://example.atlassian.net/avatar",
+              "24x24": "https://example.atlassian.net/avatar",
+              "16x16": "https://example.atlassian.net/avatar",
+              "32x32": "https://example.atlassian.net/avatar"
+            },
+            "displayName": "User 4",
+            "active": true,
+            "timeZone": "Europe/Bucharest",
+            "accountType": "atlassian"
+          },
+          "created": "2026-10-13T18:31:30.878+0300",
+          "updated": "2026-10-14T17:01:25.672+0300",
+          "jsdPublic": true
+        }
+      ],
+      "self": "https://example.atlassian.net/rest/api/2/issue/239284/comment",
+      "maxResults": 13,
+      "total": 13,
+      "startAt": 0
+    },
+    "issuelinks": [
+      {
+        "id": "41737",
+        "self": "https://example.atlassian.net/rest/api/2/issueLink/41737",
+        "type": {
+          "id": "10003",
+          "name": "Relates",
+          "inward": "relates to",
+          "outward": "relates to",
+          "self": "https://example.atlassian.net/rest/api/2/issueLinkType/10003"
+        },
+        "outwardIssue": {
+          "id": "248721",
+          "key": "ACM-10007",
+          "self": "https://example.atlassian.net/rest/api/2/issue/248721",
+          "fields": {
+            "summary": "Issue summary 4",
+            "status": {
+              "self": "https://example.atlassian.net/rest/api/2/status/10027",
+              "description": "Short placeholder text",
+              "iconUrl": "https://example.atlassian.net/images/icons/statuses/generic.png",
+              "name": "In Production",
+              "id": "10027",
+              "statusCategory": {
+                "self": "https://example.atlassian.net/rest/api/2/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            },
+            "priority": {
+              "self": "https://example.atlassian.net/rest/api/2/priority/10001",
+              "iconUrl": "https://example.atlassian.net/images/icons/priorities/critical.svg",
+              "name": "Critical",
+              "id": "10001"
+            },
+            "issuetype": {
+              "self": "https://example.atlassian.net/rest/api/2/issuetype/10023",
+              "id": "10023",
+              "description": "Short placeholder text",
+              "iconUrl": "https://example.atlassian.net/avatar",
+              "name": "Bug",
+              "subtask": false,
+              "avatarId": 10303,
+              "hierarchyLevel": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "42717",
+        "self": "https://example.atlassian.net/rest/api/2/issueLink/42717",
+        "type": {
+          "id": "10003",
+          "name": "Relates",
+          "inward": "relates to",
+          "outward": "relates to",
+          "self": "https://example.atlassian.net/rest/api/2/issueLinkType/10003"
+        },
+        "inwardIssue": {
+          "id": "238977",
+          "key": "ACM-10012",
+          "self": "https://example.atlassian.net/rest/api/2/issue/238977",
+          "fields": {
+            "summary": "Issue summary 5",
+            "status": {
+              "self": "https://example.atlassian.net/rest/api/2/status/1",
+              "description": "Short placeholder text",
+              "iconUrl": "https://example.atlassian.net/images/icons/statuses/open.png",
+              "name": "Open",
+              "id": "1",
+              "statusCategory": {
+                "self": "https://example.atlassian.net/rest/api/2/statuscategory/2",
+                "id": 2,
+                "key": "new",
+                "colorName": "blue-gray",
+                "name": "To Do"
+              }
+            },
+            "priority": {
+              "self": "https://example.atlassian.net/rest/api/2/priority/10002",
+              "iconUrl": "https://example.atlassian.net/images/icons/priorities/major.svg",
+              "name": "Major",
+              "id": "10002"
+            },
+            "issuetype": {
+              "self": "https://example.atlassian.net/rest/api/2/issuetype/10023",
+              "id": "10023",
+              "description": "Short placeholder text",
+              "iconUrl": "https://example.atlassian.net/avatar",
+              "name": "Bug",
+              "subtask": false,
+              "avatarId": 10303,
+              "hierarchyLevel": 0
+            }
+          }
+        }
+      },
+      {
+        "id": "272879",
+        "self": "https://example.atlassian.net/rest/api/2/issueLink/272879",
+        "type": {
+          "id": "10003",
+          "name": "Relates",
+          "inward": "relates to",
+          "outward": "relates to",
+          "self": "https://example.atlassian.net/rest/api/2/issueLinkType/10003"
+        },
+        "inwardIssue": {
+          "id": "845033",
+          "key": "ACM-10014",
+          "self": "https://example.atlassian.net/rest/api/2/issue/845033",
+          "fields": {
+            "summary": "Issue summary 6",
+            "status": {
+              "self": "https://example.atlassian.net/rest/api/2/status/6",
+              "description": "Placeholder *text*\n* item one\n* item two\n{code}\nsample\n{code}",
+              "iconUrl": "https://example.atlassian.net/images/icons/statuses/closed.png",
+              "name": "Closed",
+              "id": "6",
+              "statusCategory": {
+                "self": "https://example.atlassian.net/rest/api/2/statuscategory/3",
+                "id": 3,
+                "key": "done",
+                "colorName": "green",
+                "name": "Done"
+              }
+            },
+            "priority": {
+              "self": "https://example.atlassian.net/rest/api/2/priority/10002",
+              "iconUrl": "https://example.atlassian.net/images/icons/priorities/major.svg",
+              "name": "Major",
+              "id": "10002"
+            },
+            "issuetype": {
+              "self": "https://example.atlassian.net/rest/api/2/issuetype/10020",
+              "id": "10020",
+              "description": "Short placeholder text",
+              "iconUrl": "https://example.atlassian.net/avatar",
+              "name": "Incident",
+              "subtask": false,
+              "avatarId": 10300,
+              "hierarchyLevel": 0
+            }
+          }
+        }
+      }
+    ],
+    "reporter": {
+      "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058%3A00000000-0000-0000-0000-000000000099",
+      "accountId": "557058:00000000-0000-0000-0000-000000000002",
+      "emailAddress": "user2@example.com",
+      "avatarUrls": {
+        "48x48": "https://example.atlassian.net/avatar",
+        "24x24": "https://example.atlassian.net/avatar",
+        "16x16": "https://example.atlassian.net/avatar",
+        "32x32": "https://example.atlassian.net/avatar"
+      },
+      "displayName": "User 2",
+      "active": true,
+      "timeZone": "Europe/Bucharest",
+      "accountType": "atlassian"
+    },
+    "assignee": {
+      "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+      "accountId": "557058:00000000-0000-0000-0000-000000000001",
+      "emailAddress": "user1@example.com",
+      "avatarUrls": {
+        "48x48": "https://example.atlassian.net/avatar",
+        "24x24": "https://example.atlassian.net/avatar",
+        "16x16": "https://example.atlassian.net/avatar",
+        "32x32": "https://example.atlassian.net/avatar"
+      },
+      "displayName": "User 1",
+      "active": true,
+      "timeZone": "Europe/Bucharest",
+      "accountType": "atlassian"
+    },
+    "worklog": {
+      "startAt": 0,
+      "maxResults": 20,
+      "total": 0,
+      "worklogs": []
+    },
+    "status": {
+      "self": "https://example.atlassian.net/rest/api/2/status/10029",
+      "description": "Short placeholder text",
+      "iconUrl": "https://example.atlassian.net/images/icons/statuses/generic.png",
+      "name": "Ready for Development",
+      "id": "10029",
+      "statusCategory": {
+        "self": "https://example.atlassian.net/rest/api/2/statuscategory/4",
+        "id": 4,
+        "key": "indeterminate",
+        "colorName": "yellow",
+        "name": "In Progress"
+      }
+    }
+  }
+}

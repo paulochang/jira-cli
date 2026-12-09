@@ -1,0 +1,40 @@
+{
+  "self": "https://api.tempo.io/4/worklogs?from=2026-12-01&to=2026-12-09&offset=0&limit=1",
+  "metadata": {
+    "count": 1,
+    "offset": 0,
+    "limit": 1,
+    "next": "https://api.tempo.io/4/worklogs?from=2026-12-01&to=2026-12-09&offset=1&limit=1"
+  },
+  "results": [
+    {
+      "self": "https://api.tempo.io/4/worklogs/5141625",
+      "tempoWorklogId": 5141625,
+      "issue": {
+        "self": "https://example.atlassian.net/rest/api/2/issue/239165",
+        "id": 239165
+      },
+      "timeSpentSeconds": 23400,
+      "billableSeconds": 23400,
+      "startDate": "2026-12-01",
+      "startTime": "08:00:00",
+      "startDateTimeUtc": "2026-12-01T07:00:00Z",
+      "description": "**ACM-1** placeholder note\n**ACM-2** another note",
+      "createdAt": "2026-12-02T14:13:45Z",
+      "updatedAt": "2026-12-02T14:13:45Z",
+      "author": {
+        "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+        "accountId": "557058:00000000-0000-0000-0000-000000000001"
+      },
+      "attributes": {
+        "self": "https://api.tempo.io/4/worklogs/5141625/work-attribute-values",
+        "values": [
+          {
+            "key": "_Contract_",
+            "value": "1000000001"
+          }
+        ]
+      }
+    }
+  ]
+}

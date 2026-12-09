@@ -1,0 +1,72 @@
+{
+  "startAt": 0,
+  "maxResults": 50,
+  "total": 28,
+  "fields": [
+    {
+      "required": false,
+      "schema": {
+        "type": "user",
+        "system": "assignee"
+      },
+      "name": "Assignee",
+      "key": "assignee",
+      "autoCompleteUrl": "https://example.atlassian.net/rest/api/2/user/assignable/search?project=ACM&query=",
+      "hasDefaultValue": true,
+      "operations": [
+        "set"
+      ],
+      "fieldId": "assignee"
+    },
+    {
+      "required": false,
+      "schema": {
+        "type": "array",
+        "items": "attachment",
+        "system": "attachment"
+      },
+      "name": "Attachment",
+      "key": "attachment",
+      "hasDefaultValue": false,
+      "operations": [
+        "set",
+        "copy"
+      ],
+      "fieldId": "attachment"
+    },
+    {
+      "required": false,
+      "schema": {
+        "type": "array",
+        "items": "component",
+        "system": "components"
+      },
+      "name": "Components",
+      "key": "components",
+      "hasDefaultValue": false,
+      "operations": [
+        "add",
+        "set",
+        "remove"
+      ],
+      "allowedValues": [
+        {
+          "self": "https://example.atlassian.net/rest/api/2/component/10522",
+          "id": "10522",
+          "name": "A11y"
+        },
+        {
+          "self": "https://example.atlassian.net/rest/api/2/component/10567",
+          "id": "10567",
+          "name": "Widgets"
+        },
+        {
+          "self": "https://example.atlassian.net/rest/api/2/component/10527",
+          "id": "10527",
+          "name": "WidgetsCategoryTemplate"
+        }
+      ],
+      "fieldId": "components"
+    }
+  ]
+}

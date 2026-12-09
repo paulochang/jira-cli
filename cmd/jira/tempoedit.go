@@ -30,19 +30,19 @@ func fetchOwn(cl *client.Client, id int, force bool) (who, client.Worklog, error
 	if err != nil {
 		return me, w, err
 	}
-	if w.Worker != me.Key && !force {
-		return me, w, fmt.Errorf("worklog %d belongs to %s, not to you (%s); pass --force to change it anyway", id, orDefault(w.Worker, "someone else"), me.Key)
+	if w.Author != me.ID && !force {
+		return me, w, fmt.Errorf("worklog %d belongs to %s, not to you (%s); pass --force to change it anyway", id, orDefault(w.Author, "someone else"), me.ID)
 	}
-	return me, w, nil
+	ws := []client.Worklog{w}
+	if err := fillIssues(cl, ws); err != nil {
+		return me, w, err
+	}
+	return me, ws[0], nil
 }
 
 // worklogView is how edit and delete show a worklog.
 func worklogView(w client.Worklog) map[string]any {
-	start := ""
-	if m := minuteOf(w.Started); len(m) > 11 {
-		start = m[11:]
-	}
-	return map[string]any{"id": w.ID, "date": dayOf(w.Started), "start": start, "issue": w.Issue.Key,
+	return map[string]any{"id": w.ID, "date": w.StartDate, "start": cut(w.StartTime, 5), "issue": w.Issue.Key,
 		"hours": hoursOf(w.Seconds), "billable": hoursOf(w.BillableSeconds), "account": w.Account, "comment": w.Comment}
 }
 
@@ -70,7 +70,7 @@ func printWorklog(heading string, w client.Worklog, keys ...string) {
 
 // checkApproval applies U7 to the worklog's day: warnings on stderr, errors returned.
 func checkApproval(cl *client.Client, w client.Worklog, force, apply bool) error {
-	warns, errs, err := approvalCheck(cl, w.Worker, []string{dayOf(w.Started)}, force, apply)
+	warns, errs, err := approvalCheck(cl, w.Author, []string{w.StartDate}, force, apply)
 	if err != nil {
 		return err
 	}
@@ -136,9 +136,16 @@ func tempoEdit(args []string) error {
 	}
 	if set["account"] {
 		after.Account = account
-		accts, err := cl.Accounts(before.Issue.Key)
+		ti, err := cl.TempoIssue(strconv.FormatInt(before.IssueID, 10)) // by id: the key may be unknown
+		if err != nil {
+			return err
+		}
+		accts, err := cl.Accounts(ti)
 		if err != nil {
 			return fmt.Errorf("accounts of %s: %w", before.Issue.Key, err)
+		}
+		if cl.IsClosedAccount(account) {
+			return fmt.Errorf("account %s is not OPEN in Tempo, pass another --account", account)
 		}
 		found := false
 		for _, a := range accts {
@@ -166,11 +173,7 @@ func tempoEdit(args []string) error {
 	if !apply {
 		return printEdit(c, id, before, after, nil)
 	}
-	attrID, err := cl.WorkAttributeID()
-	if err != nil {
-		return err
-	}
-	if err := cl.UpdateWorklog(id, after.WriteBody(attrID)); err != nil {
+	if err := cl.UpdateWorklog(id, after.WriteBody()); err != nil {
 		return err
 	}
 	return printEdit(c, id, before, after, func(v map[string]any) error {
@@ -207,8 +210,8 @@ func printEdit(c *common, id int, before, after client.Worklog, finish func(map[
 // edited entry is the only planned entry, and the worklog itself is not
 // counted among the existing ones.
 func checkRaise(cl *client.Client, before, after client.Worklog, force bool) error {
-	date := dayOf(before.Started)
-	sched, err := cl.Schedule(before.Worker, addDays(date, -7), addDays(date, 7))
+	date := before.StartDate
+	sched, err := cl.Schedule(before.Author, addDays(date, -7), addDays(date, 7))
 	if err != nil {
 		return err
 	}
@@ -216,8 +219,11 @@ func checkRaise(cl *client.Client, before, after client.Worklog, force bool) err
 	if err != nil {
 		return err
 	}
-	all, err := cl.SearchWorklogs(client.WorklogQuery{From: date, To: date, Workers: []string{before.Worker}})
+	all, err := cl.SearchWorklogs(client.WorklogQuery{From: date, To: date, AuthorIDs: []string{before.Author}})
 	if err != nil {
+		return err
+	}
+	if err := fillIssues(cl, all); err != nil {
 		return err
 	}
 	var others []client.Worklog
@@ -226,7 +232,7 @@ func checkRaise(cl *client.Client, before, after client.Worklog, force bool) err
 			others = append(others, o)
 		}
 	}
-	e := planEntry{Date: date, Issue: after.Issue.Key, Hours: hours{Seconds: after.Seconds}, Comment: after.Comment, Account: after.Account}
+	e := planEntry{issueID: after.IssueID, Date: date, Issue: after.Issue.Key, Hours: hours{Seconds: after.Seconds}, Comment: after.Comment, Account: after.Account}
 	res, err := planDay(dayInput{Date: date, Cap: cap, Existing: others}, []planEntry{e})
 	if err != nil {
 		return err
@@ -279,5 +285,5 @@ func tempoDelete(args []string) error {
 		return err
 	}
 	v["deleted"] = id
-	return done(c, v, fmt.Sprintf("deleted worklog %d: %s %s %sh %s", id, dayOf(w.Started), w.Issue.Key, hoursText(w.Seconds), commentCell(w.Comment)))
+	return done(c, v, fmt.Sprintf("deleted worklog %d: %s %s %sh %s", id, w.StartDate, w.Issue.Key, hoursText(w.Seconds), commentCell(w.Comment)))
 }

@@ -1,0 +1,24 @@
+{
+  "self": "https://api.tempo.io/4/timesheet-approvals/user/557058:00000000-0000-0000-0000-000000000001?from=2026-11-30&to=2026-12-06",
+  "period": {
+    "from": "2026-11-30",
+    "to": "2026-12-06"
+  },
+  "requiredSeconds": 144000,
+  "timeSpentSeconds": 72000,
+  "status": {
+    "key": "OPEN"
+  },
+  "user": {
+    "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+    "accountId": "557058:00000000-0000-0000-0000-000000000001"
+  },
+  "actions": {
+    "submit": {
+      "self": "https://api.tempo.io/4/timesheet-approvals/user/557058:00000000-0000-0000-0000-000000000001/submit?from=2026-11-30&to=2026-12-06"
+    }
+  },
+  "worklogs": {
+    "self": "https://api.tempo.io/4/worklogs/user/557058:00000000-0000-0000-0000-000000000001?from=2026-11-30&to=2026-12-06"
+  }
+}

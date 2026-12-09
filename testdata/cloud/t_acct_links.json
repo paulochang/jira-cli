@@ -1,0 +1,47 @@
+{
+  "self": "https://api.tempo.io/4/account-links/project/10015",
+  "metadata": {
+    "count": 15
+  },
+  "results": [
+    {
+      "self": "https://api.tempo.io/4/account-links/142",
+      "id": 142,
+      "scope": {
+        "self": "https://example.atlassian.net/rest/api/2/project/10015",
+        "id": 10015,
+        "type": "PROJECT"
+      },
+      "account": {
+        "self": "https://api.tempo.io/4/accounts/5209"
+      },
+      "default": false
+    },
+    {
+      "self": "https://api.tempo.io/4/account-links/338",
+      "id": 338,
+      "scope": {
+        "self": "https://example.atlassian.net/rest/api/2/project/10015",
+        "id": 10015,
+        "type": "PROJECT"
+      },
+      "account": {
+        "self": "https://api.tempo.io/4/accounts/2976"
+      },
+      "default": false
+    },
+    {
+      "self": "https://api.tempo.io/4/account-links/339",
+      "id": 339,
+      "scope": {
+        "self": "https://example.atlassian.net/rest/api/2/project/10015",
+        "id": 10015,
+        "type": "PROJECT"
+      },
+      "account": {
+        "self": "https://api.tempo.io/4/accounts/5182"
+      },
+      "default": false
+    }
+  ]
+}

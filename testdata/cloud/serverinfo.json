@@ -1,0 +1,23 @@
+{
+  "baseUrl": "https://example.atlassian.net",
+  "displayUrl": "https://example.atlassian.net",
+  "displayUrlServicedeskHelpCenter": "https://example.atlassian.net",
+  "displayUrlCSMHelpSeeker": "https://example.atlassian.net",
+  "displayUrlConfluence": "https://example.atlassian.net",
+  "version": "1001.0.0-SNAPSHOT",
+  "versionNumbers": [
+    1001,
+    0,
+    0
+  ],
+  "deploymentType": "Cloud",
+  "buildNumber": 100299,
+  "buildDate": "2026-12-08T10:12:47.000+0200",
+  "serverTime": "2026-12-09T19:05:26.064+0200",
+  "scmInfo": "0123456789abcdef0123456789abcdef01234567",
+  "serverTitle": "Jira",
+  "defaultLocale": {
+    "locale": "en_US"
+  },
+  "serverTimeZone": "Etc/UTC"
+}

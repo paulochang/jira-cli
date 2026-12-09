@@ -45,7 +45,7 @@ func TestIssueListAndViewFieldsKeepPlainText(t *testing.T) {
 	const desc = "2026-10-14T03:00Z backup failed on node 3"
 	h := func(c call, w http.ResponseWriter) {
 		if c.Method == "POST" {
-			json.NewEncoder(w).Encode(map[string]any{"total": 1, "issues": []any{
+			json.NewEncoder(w).Encode(map[string]any{"isLast": true, "issues": []any{
 				map[string]any{"key": "ACM-1", "fields": map[string]any{"summary": summary, "description": desc}}}})
 			return
 		}
@@ -68,7 +68,7 @@ func TestIssueListAndViewFieldsKeepPlainText(t *testing.T) {
 }
 
 func TestPruneShapes(t *testing.T) {
-	user := `{"self":"u","name":"jdoe","key":"JIRAUSER1","emailAddress":"j@x","avatarUrls":{"a":"b"},"displayName":"John Doe","active":true,"timeZone":"Europe/Berlin"}`
+	user := `{"self":"u","accountId":"557058:aaa","accountType":"atlassian","emailAddress":"j@x","avatarUrls":{"a":"b"},"displayName":"John Doe","active":true,"timeZone":"Europe/Berlin","locale":"en_US"}`
 	in := `{"id":"100","key":"K-1","self":"s","fields":{
 		"summary":"s","updated":"2026-10-14T03:00:12.345+0200","duedate":"2026-10-20",
 		"description":"line\r\n\r\n\r\n\r\n{color:#f00}red{color} {code:java|borderStyle=solid}x{code}",
@@ -78,12 +78,12 @@ func TestPruneShapes(t *testing.T) {
 		"priority":{"self":"u","iconUrl":"i","name":"High","id":"2"},
 		"subtasks":[{"id":"101","key":"K-2","fields":{"summary":"sub","issuetype":{"id":"5","name":"Sub-task","subtask":true,"description":"x"}}}]}}`
 	got, _ := encodeJSON(prune(unmarshal(t, in)))
-	for _, bad := range []string{`"id":"100"`, `"id":"101"`, "JIRAUSER1", "emailAddress", "timeZone", `"active"`, "long text", `"id":"3"`, `"id":"2"`, "avatarId", `"subtask":false`, `"description":"d"`, "\r"} {
+	for _, bad := range []string{`"id":"100"`, `"id":"101"`, "emailAddress", "timeZone", `"active"`, "accountType", "locale", "long text", `"id":"3"`, `"id":"2"`, "avatarId", `"subtask":false`, `"description":"d"`, "\r"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("%s should have been pruned from %s", bad, got)
 		}
 	}
-	for _, keep := range []string{`"key":"K-1"`, `"key":"K-2"`, `"name":"jdoe"`, `"displayName":"John Doe"`, `"name":"Open"`, `"name":"High"`,
+	for _, keep := range []string{`"key":"K-1"`, `"key":"K-2"`, `"accountId":"557058:aaa"`, `"displayName":"John Doe"`, `"name":"Open"`, `"name":"High"`,
 		`"name":"Bug"`, `"subtask":true`, `"updated":"2026-10-14T03:00+0200"`, `"duedate":"2026-10-20"`} {
 		if !strings.Contains(got, keep) {
 			t.Errorf("%s missing from %s", keep, got)
@@ -94,7 +94,7 @@ func TestPruneShapes(t *testing.T) {
 	}
 	// A top-level user object (`me`) keeps its email address.
 	me, _ := encodeJSON(prune(unmarshal(t, user)))
-	if !strings.Contains(me, `"emailAddress":"j@x"`) || !strings.Contains(me, `"key":"JIRAUSER1"`) {
+	if !strings.Contains(me, `"emailAddress":"j@x"`) || !strings.Contains(me, `"accountType":"atlassian"`) || !strings.Contains(me, `"timeZone"`) {
 		t.Errorf("me lost user fields: %s", me)
 	}
 	// Field and transition IDs must survive (needed for --field and --to).
@@ -133,16 +133,16 @@ func TestCompactWikiStyling(t *testing.T) {
 }
 
 func TestFlatCompound(t *testing.T) {
-	jd := map[string]any{"name": "jdoe", "displayName": "John Doe", "key": "JIRAUSER1", "active": true}
+	jd := map[string]any{"accountId": "557058:aaa", "displayName": "John Doe", "emailAddress": "j@x", "active": true}
 	cases := []struct {
 		name string
 		in   any
 		want string
 	}{
 		{"comments", unmarshal(t, `{"total":2,"comments":[
-			{"author":{"name":"jdoe","displayName":"John Doe","key":"JIRAUSER1"},"body":"first\r\n\r\n\r\n\r\nsecond","created":"2026-10-14T03:00:12.345+0200","updateAuthor":{"name":"jdoe"}},
-			{"author":{"name":"bob","displayName":"bob","key":"JIRAUSER2"},"body":"{color:red}hi{color}","created":"2026-10-15T10:00:00.000+0200"}]}`),
-			"John Doe (jdoe) 2026-10-14: first\n\nsecond\nbob 2026-10-15: hi"},
+			{"author":{"accountId":"557058:aaa","displayName":"John Doe","active":true},"body":"first\r\n\r\n\r\n\r\nsecond","created":"2026-10-14T03:00:12.345+0200","updateAuthor":{"accountId":"557058:aaa","displayName":"John Doe"}},
+			{"author":{"accountId":"557058:bbb","displayName":"bob"},"body":"{color:red}hi{color}","created":"2026-10-15T10:00:00.000+0200"}]}`),
+			"John Doe 2026-10-14: first\n\nsecond\nbob 2026-10-15: hi"},
 		{"no comments", unmarshal(t, `{"total":0,"comments":[]}`), ""},
 		{"links", unmarshal(t, `[
 			{"type":{"name":"Blocks","inward":"is blocked by","outward":"blocks"},"outwardIssue":{"key":"K-2","fields":{"summary":"Other","status":{"name":"Open"},"priority":{"name":"High"}}}},
@@ -151,10 +151,11 @@ func TestFlatCompound(t *testing.T) {
 		{"attachments", unmarshal(t, `[{"filename":"a.png","size":512},{"filename":"b.zip","size":1572864},{"filename":"c.txt","size":2048}]`),
 			"a.png (512B)\nb.zip (1.5MB)\nc.txt (2KB)"},
 		{"subtasks", unmarshal(t, `[{"key":"K-4","fields":{"summary":"Sub","status":{"name":"To Do"}}}]`), "K-4 [To Do] Sub"},
-		{"worklog", unmarshal(t, `{"worklogs":[{"author":{"name":"jdoe","displayName":"John Doe","key":"x"},"timeSpent":"2h","started":"2026-10-14T08:00:00.000+0200"}]}`), "jdoe 2h 2026-10-14"},
-		{"user", jd, "jdoe"},
-		{"users", []any{jd, map[string]any{"name": "bob", "displayName": "Bob", "active": true}}, "jdoe,bob"},
+		{"worklog", unmarshal(t, `{"worklogs":[{"author":{"accountId":"557058:aaa","displayName":"John Doe"},"timeSpent":"2h","started":"2026-10-14T08:00:00.000+0200"}]}`), "John Doe 2h 2026-10-14"},
+		{"user", jd, "John Doe"},
+		{"users", []any{jd, map[string]any{"accountId": "557058:bbb", "displayName": "Bob"}}, "John Doe,Bob"},
 		{"project is not a user", map[string]any{"name": "Acm", "displayName": "x"}, "x"},
+		{"a Server-shaped user is not recognised", map[string]any{"name": "jdoe", "displayName": "J", "key": "JIRAUSER1"}, "J"},
 		{"unknown compound", map[string]any{"x": map[string]any{"self": "u", "y": 1.0}}, `{"x":{"y":1}}`},
 	}
 	for _, c := range cases {
@@ -250,12 +251,12 @@ func TestJSONEmptyListsPrintAsArrays(t *testing.T) {
 		t.Errorf("board list = %q", out)
 	}
 	// A search with no matches keeps its issues array.
-	out, _, err := runCLI(t, okJSON(`{"total":0,"issues":[]}`), "issue", "list", "--jql", "x", "--json")
-	if err != nil || out != `{"issues":[],"total":0}` {
+	out, _, err := runCLI(t, okJSON(`{"isLast":true,"issues":[]}`), "issue", "list", "--jql", "x", "--json")
+	if err != nil || out != `{"issues":[]}` {
 		t.Errorf("empty issue list = %q, err %v", out, err)
 	}
-	out, _, err = runCLI(t, okJSON(`{"total":0,"issues":[]}`), "issue", "list", "--jql", "x", "--raw")
-	if err != nil || out != `{"total":0,"issues":[]}` {
+	out, _, err = runCLI(t, okJSON(`{"isLast":true,"issues":[]}`), "issue", "list", "--jql", "x", "--raw")
+	if err != nil || out != `{"issues":[]}` {
 		t.Errorf("empty issue list --raw = %q, err %v", out, err)
 	}
 }
@@ -284,8 +285,8 @@ func TestJSONLiteralHTMLAndRawUntrimmed(t *testing.T) {
 // on each issue and full user, status and issuetype objects.
 func fakeSearch(n int) map[string]any {
 	user := func(i int) map[string]any {
-		return map[string]any{"self": "https://j/rest/api/2/user?username=u", "name": fmt.Sprintf("user%d", i),
-			"key": fmt.Sprintf("JIRAUSER%d", 10000+i), "emailAddress": fmt.Sprintf("user%d@example.com", i),
+		return map[string]any{"self": "https://j/rest/api/2/user?accountId=u", "accountId": fmt.Sprintf("557058:%d", i),
+			"accountType": "atlassian", "locale": "en_US", "emailAddress": fmt.Sprintf("user%d@example.com", i),
 			"avatarUrls":  map[string]any{"48x48": "https://j/avatar/48", "24x24": "https://j/avatar/24", "16x16": "https://j/avatar/16", "32x32": "https://j/avatar/32"},
 			"displayName": fmt.Sprintf("User Number %d", i), "active": true, "timeZone": "Europe/Berlin"}
 	}
@@ -302,7 +303,7 @@ func fakeSearch(n int) map[string]any {
 					"iconUrl": "https://j/icon", "name": "Bug", "subtask": false, "avatarId": 10303},
 				"updated": "2026-10-14T03:00:12.345+0200"}})
 	}
-	return map[string]any{"expand": "schema,names", "startAt": 0, "maxResults": 50, "total": n, "issues": issues}
+	return map[string]any{"expand": "schema,names", "startAt": 0, "maxResults": 50, "isLast": true, "issues": issues}
 }
 
 func TestIssueListJSONSize(t *testing.T) {
@@ -319,7 +320,7 @@ func TestIssueListJSONSize(t *testing.T) {
 	if len(pruned)*2 > len(raw) {
 		t.Fatalf("pruned output (%d) should be well under half of raw (%d)", len(pruned), len(raw))
 	}
-	if strings.Contains(pruned, "emailAddress") || strings.Contains(pruned, "JIRAUSER") || strings.Contains(pruned, "avatarId") {
+	if strings.Contains(pruned, "emailAddress") || strings.Contains(pruned, "accountType") || strings.Contains(pruned, "avatarId") {
 		t.Fatalf("noise left: %s", pruned)
 	}
 }
@@ -365,14 +366,14 @@ func TestCompactWikiPanelKeepsLabel(t *testing.T) {
 }
 
 func TestPruneStripsUserNoiseUnderAnyKey(t *testing.T) {
-	in := `{"customfield_10100":{"name":"e","displayName":"E","emailAddress":"e@x","key":"JIRAUSER1","timeZone":"Z","active":true}}`
+	in := `{"customfield_10100":{"accountId":"557058:e","accountType":"atlassian","displayName":"E","emailAddress":"e@x","timeZone":"Z","active":true,"locale":"en_US"}}`
 	got, _ := encodeJSON(prune(unmarshal(t, in)))
-	if want := `{"customfield_10100":{"displayName":"E","name":"e"}}`; got != want {
+	if want := `{"customfield_10100":{"accountId":"557058:e","displayName":"E"}}`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	// top-level user (me) keeps everything
-	me, _ := encodeJSON(prune(unmarshal(t, `{"name":"e","displayName":"E","emailAddress":"e@x","key":"K","active":true}`)))
-	if !strings.Contains(me, "emailAddress") || !strings.Contains(me, `"key":"K"`) {
+	me, _ := encodeJSON(prune(unmarshal(t, `{"accountId":"557058:e","displayName":"E","emailAddress":"e@x","active":true}`)))
+	if !strings.Contains(me, "emailAddress") || !strings.Contains(me, `"active":true`) {
 		t.Errorf("me pruned: %s", me)
 	}
 	// an issue stays an issue
@@ -407,13 +408,13 @@ func TestFlatJSONFallbackNoHTMLEscape(t *testing.T) {
 }
 
 const commentsIssue = `{"key":"K-1","fields":{"summary":"S","comment":{"comments":[
- {"author":{"name":"a","displayName":"A"},"created":"2026-10-14T10:00:00.000+0200","body":"x\n\ny"},
- {"author":{"name":"b","displayName":"B"},"created":"2026-10-15T10:00:00.000+0200","body":"z"}]}}}`
+ {"author":{"accountId":"557058:a","displayName":"A"},"created":"2026-10-14T10:00:00.000+0200","body":"x\n\ny"},
+ {"author":{"accountId":"557058:b","displayName":"B"},"created":"2026-10-15T10:00:00.000+0200","body":"z"}]}}}`
 
 func TestIssueViewFieldsIndentsEntries(t *testing.T) {
 	h := func(c call, w http.ResponseWriter) { fmt.Fprint(w, commentsIssue) }
 	out, _, err := runCLI(t, h, "issue", "view", "K-1", "--fields", "comment,summary")
-	want := "Key: K-1\ncomment:\n  A (a) 2026-10-14: x\n\n    y\n  B (b) 2026-10-15: z\nsummary: S"
+	want := "Key: K-1\ncomment:\n  A 2026-10-14: x\n\n    y\n  B 2026-10-15: z\nsummary: S"
 	if err != nil || out != want {
 		t.Errorf("out %q err %v, want %q", out, err, want)
 	}
@@ -421,10 +422,10 @@ func TestIssueViewFieldsIndentsEntries(t *testing.T) {
 
 func TestIssueListFieldsJoinsEntries(t *testing.T) {
 	h := func(c call, w http.ResponseWriter) {
-		fmt.Fprint(w, `{"total":1,"issues":[`+commentsIssue+`]}`)
+		fmt.Fprint(w, `{"isLast":true,"issues":[`+commentsIssue+`]}`)
 	}
 	out, _, err := runCLI(t, h, "issue", "list", "--jql", "x", "--fields", "comment")
-	want := "KEY\tcomment\nK-1\tA (a) 2026-10-14: x y | B (b) 2026-10-15: z"
+	want := "KEY\tcomment\nK-1\tA 2026-10-14: x y | B 2026-10-15: z"
 	if err != nil || out != want {
 		t.Errorf("out %q err %v, want %q", out, err, want)
 	}

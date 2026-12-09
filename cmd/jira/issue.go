@@ -89,8 +89,8 @@ func issueList(args []string) error {
 			}
 		}
 		table(append([]string{"KEY"}, fields...), rows)
-		if res.Total > len(res.Issues) {
-			fmt.Fprintf(stderr, "showing %d of %d issues\n", len(res.Issues), res.Total)
+		if res.More {
+			fmt.Fprintf(stderr, "showing the first %d issues; more match (raise --limit, 0 = all)\n", len(res.Issues))
 		}
 		return nil
 	}
@@ -98,11 +98,11 @@ func issueList(args []string) error {
 	for i, is := range res.Issues {
 		f := map[string]any{"f": is.Fields}
 		rows[i] = []string{is.Key, str(f, "f", "status", "name"),
-			orDash(str(f, "f", "assignee", "name")), str(f, "f", "summary")}
+			orDash(str(f, "f", "assignee", "displayName")), str(f, "f", "summary")}
 	}
 	table([]string{"KEY", "STATUS", "ASSIGNEE", "SUMMARY"}, rows)
-	if res.Total > len(res.Issues) {
-		fmt.Fprintf(stderr, "showing %d of %d issues\n", len(res.Issues), res.Total)
+	if res.More {
+		fmt.Fprintf(stderr, "showing the first %d issues; more match (raise --limit, 0 = all)\n", len(res.Issues))
 	}
 	return nil
 }
@@ -184,8 +184,8 @@ func issueView(args []string) error {
 	row("Type", f("issuetype", "name"))
 	row("Status", f("status", "name"))
 	row("Priority", f("priority", "name"))
-	row("Assignee", f("assignee", "name"))
-	row("Reporter", f("reporter", "name"))
+	row("Assignee", f("assignee", "displayName"))
+	row("Reporter", f("reporter", "displayName"))
 	row("Updated", date(f("updated")))
 	if ls, ok := get(m, "fields", "labels").([]any); ok && len(ls) > 0 {
 		names := make([]string, len(ls))
@@ -240,7 +240,7 @@ func issueCreate(args []string) error {
 	fs.StringVar(&p.Type, "type", "", "issue type name")
 	fs.StringVar(&p.Summary, "summary", "", "summary")
 	fs.StringVar(&p.Description, "description", "", "description (wiki markup)")
-	fs.StringVar(&p.Assignee, "assignee", "", "assignee username")
+	fs.StringVar(&p.Assignee, "assignee", "", "assignee: me, accountId, email or name")
 	fs.Var(&labels, "label", "label (repeatable)")
 	var extra multi
 	fs.Var(&extra, "field", "extra field as ID=VALUE, repeatable; VALUE may be JSON, e.g. customfield_10010='{\"value\":\"X\"}'")
@@ -258,6 +258,13 @@ func issueCreate(args []string) error {
 	cl, err := c.client()
 	if err != nil {
 		return err
+	}
+	if p.Assignee != "" && p.Assignee != autoAssignee { // -1 goes through as is: the project's automatic assignee
+		u, err := resolveUser(cl, p.Assignee, userScope{Project: p.Project, Write: true})
+		if err != nil {
+			return err
+		}
+		p.Assignee = u.AccountID
 	}
 	m, err := cl.CreateIssue(p)
 	if err != nil {
@@ -283,7 +290,7 @@ func allowedNames(v any) string {
 	return strings.Join(names, "|")
 }
 
-// issueFields shows what `issue create` needs for a project (Jira 9 createmeta).
+// issueFields shows what `issue create` needs for a project (Jira Cloud createmeta).
 func issueFields(args []string) error {
 	fs, c := newFlags("issue fields")
 	project := fs.String("project", "", "project key")
@@ -415,7 +422,7 @@ func issueTransition(args []string) error {
 
 func issueAssign(args []string) error {
 	fs, c := newFlags("issue assign")
-	user := fs.String("user", "", "username (empty to unassign)")
+	user := fs.String("user", "", "assignee: me, accountId, email or name (empty to unassign; -1 = automatic)")
 	unassign := fs.Bool("unassign", false, "remove the assignee")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -436,15 +443,38 @@ func issueAssign(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := cl.Assign(pos[0], *user); err != nil {
+	var u userRef
+	switch {
+	case *user == "":
+	case *user == autoAssignee:
+		u = userRef{AccountID: autoAssignee}
+	default:
+		if u, err = resolveUser(cl, *user, userScope{IssueKey: pos[0], Write: true}); err != nil {
+			return err
+		}
+	}
+	if err := cl.Assign(pos[0], u.AccountID); err != nil {
 		return err
 	}
-	msg := pos[0] + " assigned to " + *user
-	if *user == "" {
-		msg = pos[0] + " unassigned"
+	var assignee any
+	msg := pos[0] + " unassigned"
+	switch u.AccountID {
+	case "":
+	case autoAssignee:
+		assignee = map[string]any{"accountId": u.AccountID}
+		msg = pos[0] + " assigned to the automatic assignee"
+	default:
+		assignee = map[string]any{"accountId": u.AccountID, "displayName": nilIfEmpty(u.DisplayName)}
+		msg = pos[0] + " assigned to " + u.DisplayName + " (" + u.AccountID + ")"
+		if u.DisplayName == "" {
+			msg = pos[0] + " assigned to " + u.AccountID
+		}
 	}
-	return done(c, map[string]any{"key": pos[0], "assignee": nilIfEmpty(*user)}, msg)
+	return done(c, map[string]any{"key": pos[0], "assignee": assignee}, msg)
 }
+
+// autoAssignee is Jira's accountId for "the project's default assignee".
+const autoAssignee = "-1"
 
 func nilIfEmpty(s string) any {
 	if s == "" {

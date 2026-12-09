@@ -29,7 +29,7 @@ func tempoLog(args []string) error {
 	fs.StringVar(&date, "date", "", "day, YYYY-MM-DD")
 	fs.StringVar(&hoursArg, "hours", "", `hours, or "fill" for the rest of the day`)
 	fs.StringVar(&comment, "comment", "", "worklog comment")
-	fs.StringVar(&account, "account", "", "account key (default: last used on the issue, then the issue's own)")
+	fs.StringVar(&account, "account", "", "account key (default: last used on the issue, then the issue's own Account field)")
 	fs.StringVar(&start, "start", "", "start time HH:MM (default 09:00)")
 	fs.StringVar(&billArg, "billable", "", "billable hours; 0 is non-billable (default: not sent, and Tempo sets it to the hours)")
 	fs.StringVar(&planFile, "plan", "", "plan file (JSON), or - for stdin")
@@ -157,6 +157,7 @@ type logPlan struct {
 	me       who
 	res      planResult
 	resolved []planEntry
+	issues   map[string]client.TempoIssue // by canonical key
 	skipped  []skip
 	warnings []string
 	errors   []string
@@ -171,14 +172,36 @@ func addDays(date string, n int) string {
 // only reads. Problems with the plan itself land in p.errors; a failing
 // request is returned.
 func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*logPlan, error) {
-	p := &logPlan{}
+	p := &logPlan{issues: map[string]client.TempoIssue{}}
 	me, err := whoami(cl, "")
 	if err != nil {
 		return nil, err
 	}
 	p.me = me
+	// Resolve every issue once: its numeric id, canonical key, project and own
+	// Account. Entries are then keyed by the canonical key.
+	canon := map[string]string{}
+	var inKeys []string
+	for _, e := range entries {
+		if _, ok := canon[e.Issue]; !ok {
+			canon[e.Issue] = ""
+			inKeys = append(inKeys, e.Issue)
+		}
+	}
+	sort.Strings(inKeys)
+	for _, k := range inKeys {
+		ti, err := cl.TempoIssue(k)
+		if err != nil {
+			return nil, err
+		}
+		canon[k] = ti.Key
+		p.issues[ti.Key] = ti
+	}
+	for i := range entries {
+		entries[i].Issue = canon[entries[i].Issue]
+		entries[i].issueID = p.issues[entries[i].Issue].ID
+	}
 	minD, maxD := entries[0].Date, entries[0].Date
-	issues := map[string]bool{}
 	for _, e := range entries {
 		if e.Date < minD {
 			minD = e.Date
@@ -186,30 +209,35 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 		if e.Date > maxD {
 			maxD = e.Date
 		}
-		issues[e.Issue] = true
 	}
-	sched, err := cl.Schedule(me.Key, addDays(minD, -7), addDays(maxD, 7))
+	sched, err := cl.Schedule(me.ID, addDays(minD, -7), addDays(maxD, 7))
 	if err != nil {
 		return nil, err
 	}
-	existing, err := cl.SearchWorklogs(client.WorklogQuery{From: minD, To: maxD, Workers: []string{me.Key}})
+	existing, err := cl.SearchWorklogs(client.WorklogQuery{From: minD, To: maxD, AuthorIDs: []string{me.ID}})
 	if err != nil {
+		return nil, err
+	}
+	if err := fillIssues(cl, existing); err != nil {
 		return nil, err
 	}
 	today := now().In(me.Loc)
-	last, lastBooked, err := lookback(cl, me.Key, today)
+	lastByID, lastBooked, err := lookback(cl, me.ID, today)
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]string, 0, len(issues))
-	for k := range issues {
+	keys := make([]string, 0, len(p.issues))
+	for k := range p.issues {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	allowed := map[string][]string{}
 	selected := map[string]string{}
+	last := map[string]string{}
 	for _, k := range keys {
-		accts, err := cl.Accounts(k)
+		ti := p.issues[k]
+		last[k] = lastByID[ti.ID]
+		accts, err := cl.Accounts(ti)
 		if err != nil {
 			return nil, fmt.Errorf("accounts of %s: %w", k, err)
 		}
@@ -224,18 +252,23 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 	}
 
 	missing := map[string]bool{}
+	closedSeen := map[string]bool{}
 	for i := range entries {
 		e := &entries[i]
 		switch {
 		case e.Account != "":
 			e.src = "flag"
-		case last[e.Issue] != "":
+		case last[e.Issue] != "" && !cl.IsClosedAccount(last[e.Issue]):
 			e.Account, e.src = last[e.Issue], "last-used"
 		case selected[e.Issue] != "":
 			e.Account, e.src = selected[e.Issue], "issue default"
 		case !missing[e.Issue]:
 			missing[e.Issue] = true
 			p.errors = append(p.errors, fmt.Sprintf("no account for %s, pass --account", e.Issue))
+		}
+		if e.Account != "" && cl.IsClosedAccount(e.Account) && !closedSeen[e.Account] {
+			closedSeen[e.Account] = true
+			p.errors = append(p.errors, fmt.Sprintf("account %s is not OPEN in Tempo, pass another --account", e.Account))
 		}
 		if e.Start == "" {
 			e.Start = defaultStart
@@ -261,12 +294,12 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 		}
 	}
 
-	// Approval (U7).
+	// Approval.
 	var dates []string
 	for _, e := range p.resolved {
 		dates = append(dates, e.Date)
 	}
-	aw, ae, err := approvalCheck(cl, me.Key, dates, force, apply)
+	aw, ae, err := approvalCheck(cl, me.ID, dates, force, apply)
 	if err != nil {
 		return nil, err
 	}
@@ -275,34 +308,32 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 	return p, nil
 }
 
-// approvalCheck applies U7 to the periods containing dates: only open and
-// ready_to_submit periods may be written to. Any other status is a warning in a
-// dry run and an error at --apply unless force.
-func approvalCheck(cl *client.Client, userKey string, dates []string, force, apply bool) (warnings, errs []string, err error) {
-	weeks := map[string]bool{}
-	for _, d := range dates {
-		t, _ := time.Parse("2006-01-02", d)
-		mon, _ := weekOf(t)
-		weeks[mon] = true
-	}
-	mondays := make([]string, 0, len(weeks))
-	for m := range weeks {
-		mondays = append(mondays, m)
-	}
-	sort.Strings(mondays)
-	for _, mon := range mondays {
-		per, err := cl.Period(userKey, mon)
-		if err != nil {
-			return nil, nil, fmt.Errorf("approval period of %s: %w", mon, err)
+// approvalCheck checks the approval periods containing dates: only an OPEN
+// period may be written to. Any other status is a warning in a dry run and an
+// error at --apply unless force. One request pair per distinct period.
+func approvalCheck(cl *client.Client, accountID string, dates []string, force, apply bool) (warnings, errs []string, err error) {
+	sorted := append([]string(nil), dates...)
+	sort.Strings(sorted)
+	type span struct{ from, to string }
+	var spans []span
+	for _, d := range sorted {
+		covered := false
+		for _, s := range spans {
+			covered = covered || (s.from <= d && d <= s.to)
 		}
-		status := str(per, "status")
-		if status == "open" || status == "ready_to_submit" {
+		if covered {
 			continue
 		}
-		t, _ := time.Parse("2006-01-02", mon)
-		_, sun := weekOf(t)
-		from, to := orDefault(str(per, "period", "dateFrom"), mon), orDefault(str(per, "period", "dateTo"), sun)
-		msg := fmt.Sprintf("approval: period %s..%s is %s", from, to, orDefault(status, "unknown"))
+		ap, err := cl.Approval(accountID, d)
+		if err != nil {
+			return nil, nil, fmt.Errorf("approval period of %s: %w", d, err)
+		}
+		s := span{ap.From, ap.To}
+		spans = append(spans, s)
+		if ap.Status == "OPEN" {
+			continue
+		}
+		msg := fmt.Sprintf("approval: period %s..%s is %s", ap.From, ap.To, orDefault(ap.Status, "unknown"))
 		if apply && !force {
 			errs = append(errs, msg+", pass --force to write anyway")
 		} else {
@@ -401,14 +432,15 @@ func (p *logPlan) printDryRun(c *common) error {
 }
 
 // newWorklog builds the create body for a resolved entry.
-func newWorklog(worker string, e planEntry, attrID int) client.NewWorklog {
+func newWorklog(worker string, issueID int64, attrKey string, e planEntry) client.NewWorklog {
 	w := client.NewWorklog{
-		Worker:           worker,
-		OriginTaskID:     e.Issue,
-		Started:          e.Date + " " + e.Start + ":00.000",
+		IssueID:          issueID,
+		AuthorAccountID:  worker,
+		StartDate:        e.Date,
+		StartTime:        e.Start + ":00",
 		TimeSpentSeconds: e.Hours.Seconds,
-		Comment:          e.Comment,
-		Attributes:       client.NewContract(attrID, e.Account),
+		Description:      e.Comment,
+		Attributes:       []client.Attribute{{Key: attrKey, Value: e.Account}},
 	}
 	if e.Billable != nil {
 		b := int(math.Round(*e.Billable * 3600))
@@ -423,13 +455,13 @@ func (p *logPlan) apply(c *common, cl *client.Client) error {
 		return done(c, map[string]any{"created": []int{}},
 			fmt.Sprintf("nothing to log: %d already logged", len(p.skipped)))
 	}
-	attrID, err := cl.WorkAttributeID()
+	attrKey, err := cl.AccountAttrKey()
 	if err != nil {
 		return err
 	}
 	ids := []int{}
 	for i, e := range p.resolved {
-		ws, err := cl.CreateWorklog(newWorklog(p.me.Key, e, attrID))
+		w, err := cl.CreateWorklog(newWorklog(p.me.ID, p.issues[e.Issue].ID, attrKey, e))
 		if err != nil {
 			if c.json {
 				s, jerr := encodeJSON(map[string]any{"created": ids, "failed": e})
@@ -442,7 +474,7 @@ func (p *logPlan) apply(c *common, cl *client.Client) error {
 			}
 			return fmt.Errorf("%s %s %sh failed (%d of %d written): %w", e.Date, e.Issue, hoursText(e.Hours.Seconds), i, len(p.resolved), err)
 		}
-		for _, w := range ws {
+		if w.ID != 0 {
 			ids = append(ids, w.ID)
 		}
 	}

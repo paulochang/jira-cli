@@ -85,7 +85,7 @@ func cmdProject(args []string) error {
 	}, func(m map[string]any) []string {
 		row := []string{str(m, "key"), str(m, "name")}
 		if lead {
-			row = append(row, orDash(str(m, "lead", "name")))
+			row = append(row, orDash(str(m, "lead", "displayName")))
 		}
 		return row
 	})

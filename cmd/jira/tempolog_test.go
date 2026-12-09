@@ -1,12 +1,12 @@
 package main
 
-// CLI-level tests for `tempo log`. The fake server fails the test on any write
-// it was not told to expect, so a dry run that leaks a POST/PUT/DELETE is caught.
+// CLI-level tests for `tempo log`. The Tempo fake fails the test on any write
+// it was not told to expect (f.writes), so a dry run that leaks a POST, PUT or
+// DELETE is caught.
 
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,79 +15,21 @@ import (
 	"time"
 )
 
-const (
-	searchPath = "/rest/tempo-timesheets/4/worklogs/search"
-	createPath = "/rest/tempo-timesheets/4/worklogs"
-	attrPath   = "/rest/tempo-core/1/work-attribute"
-	// the live capture of the work attribute list (see internal/client/tempo_test.go)
-	workAttrJSON = `[{"id":1,"key":"_Contract_","name":"Contract","type":{"name":"Account","value":"ACCOUNT","systemType":false},"externalUrl":"/rest/tempo-rest/1.0/accounts/json/billingKeyList/{IssueKey}","required":true,"sequence":0}]`
-)
-
-type logSrv struct {
-	tempoFake
-	t       *testing.T
-	writes  bool // creates are expected
-	failOn  int  // 1-based create that answers 400
-	creates int
-}
-
-func (s *logSrv) handler(c call, w http.ResponseWriter) {
-	switch {
-	case c.Method == "PUT" || c.Method == "DELETE":
-		s.t.Errorf("unexpected %s %s", c.Method, c.Path)
-		w.WriteHeader(500)
-	case c.Method == "POST" && c.Path == createPath:
-		if !s.writes {
-			s.t.Errorf("unexpected write POST %s", c.Path)
-			w.WriteHeader(500)
-			return
-		}
-		s.creates++
-		if s.creates == s.failOn {
-			w.WriteHeader(400)
-			w.Write([]byte(`{"errorMessages":["account not allowed"],"errors":{}}`))
-			return
-		}
-		w.Write([]byte(`[{"tempoWorklogId":` + string(rune('0'+s.creates)) + `00}]`))
-	case c.Method == "POST" && c.Path != searchPath:
-		s.t.Errorf("unexpected POST %s", c.Path)
-		w.WriteHeader(500)
-	case c.Path == attrPath:
-		w.Write([]byte(workAttrJSON))
-	default:
-		s.tempoFake.handler(c, w)
-	}
-}
-
-func newLogSrv(t *testing.T) *logSrv {
-	oldNow, oldLocal := now, time.Local
-	t.Cleanup(func() { now, time.Local = oldNow, oldLocal })
-	now = func() time.Time { return time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC) }
-	time.Local = time.UTC
+// newLogCloud is a fake for the plan tests: Monday 2026-10-19 to Friday are
+// working days, "today" is 2026-10-24, ACM-1 was last booked on 1000000004.
+func newLogCloud(t *testing.T) *cloudFake {
+	t.Helper()
+	pinNow(t, time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC))
 	captureStderr(t) // keep warnings out of the test log
-	var sched []map[string]any
+	f := newCloud(t)
 	for _, d := range []string{"13", "14", "15", "16", "19", "20", "21", "22", "23", "26", "27"} {
-		sched = append(sched, fakeDay("2026-10-"+d, "WORKING_DAY", 28800, ""))
+		f.schedule = append(f.schedule, fakeDay("2026-10-"+d, "WORKING_DAY", 28800, ""))
 	}
 	for _, d := range []string{"17", "18", "24", "25"} {
-		sched = append(sched, fakeDay("2026-10-"+d, "NON_WORKING_DAY", 0, ""))
+		f.schedule = append(f.schedule, fakeDay("2026-10-"+d, "NON_WORKING_DAY", 0, ""))
 	}
-	return &logSrv{t: t, tempoFake: tempoFake{
-		tz: "Europe/Zurich", key: "alice.example", schedule: sched,
-		acctField: "ACC-D",
-		projAccts: []map[string]any{
-			{"key": "ACC-D", "name": "Default", "status": "OPEN", "global": false},
-			{"key": "1000000004", "name": "Core", "status": "OPEN", "global": false},
-			{"key": "ACC-F", "name": "Flag", "status": "OPEN", "global": false},
-		},
-		periods: map[string]map[string]any{
-			"2026-10-19": fakePeriod("open", "2026-10-19", "2026-10-25", 0, 0, 144000, ""),
-			"2026-10-26": fakePeriod("open", "2026-10-26", "2026-11-01", 0, 0, 144000, ""),
-		},
-		worklogs: []map[string]any{
-			fakeWorklog(1, "2026-10-05 09:00:00.000", "ACM-1", 3600, "1000000004", "old"),
-		},
-	}}
+	f.worklogs = []map[string]any{f.wl(1, "2026-10-05", "09:00:00", "ACM-1", 3600, "1000000004", "old")}
+	return f
 }
 
 func captureStderr(t *testing.T) *bytes.Buffer {
@@ -98,26 +40,18 @@ func captureStderr(t *testing.T) *bytes.Buffer {
 	return &b
 }
 
-func creates(calls []call) []call {
-	var out []call
-	for _, c := range calls {
-		if c.Method == "POST" && c.Path == createPath {
-			out = append(out, c)
-		}
-	}
-	return out
-}
+func (f *cloudFake) creating() []call { return f.tempoCalls("POST", "/worklogs") }
 
-func bodies(t *testing.T, calls []call) []map[string]any {
+func (f *cloudFake) bodies() []map[string]any {
 	var out []map[string]any
-	for _, c := range creates(calls) {
-		out = append(out, c.json(t))
+	for _, c := range f.creating() {
+		out = append(out, c.json(f.t))
 	}
 	return out
 }
 
-func contract(id any, v string) map[string]any {
-	return map[string]any{"_Contract_": map[string]any{"name": "Contract", "workAttributeId": id, "value": v}}
+func attrs(key, v string) []any {
+	return []any{map[string]any{"key": key, "value": v}}
 }
 
 func writePlan(t *testing.T, s string) string {
@@ -129,10 +63,9 @@ func writePlan(t *testing.T, s string) string {
 }
 
 func TestTempoLogDryRunSendsNoWrite(t *testing.T) {
-	s := newLogSrv(t) // writes disabled: the handler fails the test on any create
+	f := newLogCloud(t) // writes disabled: the fake fails the test on any create
 	errb := captureStderr(t)
-	out, calls, err := runCLI(t, s.handler, "tempo", "log", "--issue", "acm-1", "--date", "2026-10-20",
-		"--hours", "2", "--comment", "did **x**\nand y")
+	out, err := f.run("tempo", "log", "--issue", "acm-1", "--date", "2026-10-20", "--hours", "2", "--comment", "did **x**\nand y")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,77 +78,76 @@ func TestTempoLogDryRunSendsNoWrite(t *testing.T) {
 	if errb.Len() != 0 {
 		t.Errorf("stderr %q", errb.String())
 	}
-	if len(creates(calls)) != 0 {
+	if len(f.creating()) != 0 {
 		t.Error("write sent")
+	}
+	// existing worklogs of the range get their keys with at most one search
+	if n := len(f.jiraPaths("/rest/api/2/search/jql")); n > 1 {
+		t.Errorf("%d issue searches", n)
 	}
 	// plan mode, file and stdin
 	p := writePlan(t, `[{"date":"2026-10-20","issue":"ACM-1","hours":2,"comment":"c"}]`)
-	if _, calls, err = runCLI(t, s.handler, "tempo", "log", "--plan", p); err != nil || len(creates(calls)) != 0 {
+	if _, err = f.run("tempo", "log", "--plan", p); err != nil || len(f.creating()) != 0 {
 		t.Fatalf("plan file: %v", err)
 	}
 	withStdin(t, `{"entries":[{"date":"2026-10-20","issue":"ACM-1","hours":2,"comment":"c"}],"days":[],"warnings":[]}`)
-	if _, calls, err = runCLI(t, s.handler, "tempo", "log", "--plan", "-"); err != nil || len(creates(calls)) != 0 {
+	if _, err = f.run("tempo", "log", "--plan", "-"); err != nil || len(f.creating()) != 0 {
 		t.Fatalf("plan stdin: %v", err)
 	}
 }
 
 func TestTempoLogApplyBodies(t *testing.T) {
-	s := newLogSrv(t)
-	s.writes = true
-	out, calls, err := runCLI(t, s.handler, "tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20",
-		"--hours", "1.5", "--comment", "c", "--apply")
+	f := newLogCloud(t)
+	f.writes = true
+	out, err := f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1.5", "--comment", "c", "--apply")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out != "logged 1 worklog: 100" {
 		t.Errorf("out %q", out)
 	}
-	want := map[string]any{"worker": "alice.example", "originTaskId": "ACM-1", "started": "2026-10-20 09:00:00.000",
-		"timeSpentSeconds": 5400.0, "comment": "c", "attributes": contract(1.0, "1000000004")}
-	got := bodies(t, calls)
+	want := map[string]any{"issueId": 101.0, "authorAccountId": acct1, "startDate": "2026-10-20", "startTime": "09:00:00",
+		"timeSpentSeconds": 5400.0, "description": "c", "attributes": attrs("_Contract_", "1000000004")}
+	got := f.bodies()
 	if len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Errorf("body %v\nwant %v", got, want)
 	}
 	if _, ok := got[0]["billableSeconds"]; ok {
 		t.Error("billableSeconds sent without --billable")
 	}
-	// the attribute id is looked up before the first create
-	var order []string
-	for _, c := range calls {
-		if c.Path == attrPath || c.Path == createPath {
-			order = append(order, c.Path)
-		}
+	if c := f.creating()[0]; c.RawQuery != "" || c.Header.Get("Content-Type") != "application/json" {
+		t.Errorf("create request %q %v", c.RawQuery, c.Header)
 	}
-	if !reflect.DeepEqual(order, []string{attrPath, createPath}) {
-		t.Errorf("order %v", order)
+	if n := len(f.tempoCalls("GET", "/work-attributes")); n != 1 {
+		t.Errorf("%d work attribute lookups", n)
 	}
 
 	// --start overrides 09:00; --billable 0 is sent (non-billable); --json summary
-	s = newLogSrv(t)
-	s.writes = true
-	out, calls, err = runCLI(t, s.handler, "tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20",
-		"--hours", "1", "--start", "14:30", "--billable", "0", "--account", "ACC-F", "--apply", "--json")
+	f = newLogCloud(t)
+	f.writes = true
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--start", "14:30",
+		"--billable", "0", "--account", "ACC-F", "--apply", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if out != `{"created":[100]}` {
 		t.Errorf("json out %q", out)
 	}
-	b := bodies(t, calls)[0]
-	if b["started"] != "2026-10-20 14:30:00.000" || b["billableSeconds"] != 0.0 || !reflect.DeepEqual(b["attributes"], contract(1.0, "ACC-F")) {
+	b := f.bodies()[0]
+	if b["startTime"] != "14:30:00" || b["billableSeconds"] != 0.0 || !reflect.DeepEqual(b["attributes"], attrs("_Contract_", "ACC-F")) {
 		t.Errorf("body %v", b)
 	}
 }
 
 const roundTripPlan = `[
  {"date":"2026-10-20","issue":"ACM-1","hours":3,"comment":"a"},
- {"date":"2026-10-20","issue":"HR-2","hours":"fill","comment":"b","billable":1.5},
+ {"date":"2026-10-20","issue":"HR-9","hours":"fill","comment":"b","billable":1.5},
  {"date":"2026-10-21","issue":"ACM-1","hours":1.5,"comment":"","start":"10:15"}]`
 
 func TestTempoLogRoundTrip(t *testing.T) {
-	s := newLogSrv(t)
-	dry, calls, err := runCLI(t, s.handler, "tempo", "log", "--plan", writePlan(t, roundTripPlan), "--json")
-	if err != nil || len(creates(calls)) != 0 {
+	f := newLogCloud(t)
+	dry, err := f.run("tempo", "log", "--plan", writePlan(t, roundTripPlan), "--json")
+	if err != nil || len(f.creating()) != 0 {
 		t.Fatalf("dry run: %v", err)
 	}
 	var d struct {
@@ -252,34 +184,37 @@ func TestTempoLogRoundTrip(t *testing.T) {
 		t.Errorf("null arrays in %s", dry)
 	}
 
-	s.writes = true
-	_, direct, err := runCLI(t, s.handler, "tempo", "log", "--plan", writePlan(t, roundTripPlan), "--apply")
-	if err != nil {
+	f.writes = true
+	if _, err = f.run("tempo", "log", "--plan", writePlan(t, roundTripPlan), "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	s.creates = 0
+	direct := f.bodies()
+	f.creates = 0
 	withStdin(t, dry)
-	_, fed, err := runCLI(t, s.handler, "tempo", "log", "--plan", "-", "--apply")
-	if err != nil {
+	if _, err = f.run("tempo", "log", "--plan", "-", "--apply"); err != nil {
 		t.Fatal(err)
 	}
-	a, b := bodies(t, direct), bodies(t, fed)
-	if len(a) != 3 || !reflect.DeepEqual(a, b) {
-		t.Errorf("direct %v\nfed back %v", a, b)
+	fed := f.bodies()
+	if len(direct) != 3 || !reflect.DeepEqual(direct, fed) {
+		t.Errorf("direct %v\nfed back %v", direct, fed)
+	}
+	// the fill entry is on HR-9 (another project than ACM-1)
+	if direct[1]["issueId"] != 109.0 || direct[1]["billableSeconds"] != 5400.0 || direct[1]["timeSpentSeconds"] != 18000.0 {
+		t.Errorf("fill body %v", direct[1])
 	}
 }
 
 func TestTempoLogOverCapWritesNothing(t *testing.T) {
-	s := newLogSrv(t)
-	s.writes = true
+	f := newLogCloud(t)
+	f.writes = true
 	errb := captureStderr(t)
 	plan := `[{"date":"2026-10-20","issue":"ACM-1","hours":9,"comment":"a"},
 	          {"date":"2026-10-21","issue":"ACM-1","hours":2,"comment":"b"}]`
-	out, calls, err := runCLI(t, s.handler, "tempo", "log", "--plan", writePlan(t, plan), "--apply")
+	out, err := f.run("tempo", "log", "--plan", writePlan(t, plan), "--apply")
 	if err == nil || exitCode(err, &bytes.Buffer{}) != 1 {
 		t.Fatalf("err %v", err)
 	}
-	if len(creates(calls)) != 0 {
+	if len(f.creating()) != 0 {
 		t.Error("something was written")
 	}
 	if !strings.Contains(errb.String(), "error: 2026-10-20: 0h logged plus 9h new exceeds the 8h day cap") || !strings.Contains(out, "2026-10-21") {
@@ -288,9 +223,10 @@ func TestTempoLogOverCapWritesNothing(t *testing.T) {
 }
 
 func TestTempoLogAccountOrder(t *testing.T) {
-	run := func(s *logSrv, issue string, extra ...string) (string, []call, error) {
+	f := newLogCloud(t)
+	run := func(issue string, extra ...string) (string, error) {
 		args := append([]string{"tempo", "log", "--issue", issue, "--date", "2026-10-20", "--hours", "1", "--comment", "c", "--json"}, extra...)
-		return runCLI(t, s.handler, args...)
+		return f.run(args...)
 	}
 	acct := func(out string) string {
 		var d struct{ Entries []struct{ Account string } }
@@ -299,26 +235,41 @@ func TestTempoLogAccountOrder(t *testing.T) {
 		}
 		return d.Entries[0].Account
 	}
-	s := newLogSrv(t)
-	out, calls, err := run(s, "ACM-1", "--account", "ACC-F") // flag beats last-used and selected
+	out, err := run("ACM-1", "--account", "ACC-F") // flag beats last-used and the issue's own
 	if err != nil || acct(out) != "ACC-F" || !strings.Contains(out, `"source":"flag"`) {
 		t.Errorf("flag: %v %s", err, out)
 	}
-	if n := len(searches(calls)); n != 2 { // the plan's range plus ONE lookback
+	if n := len(f.tempoCalls("POST", "/worklogs/search")); n != 2 { // the plan's range plus ONE lookback
 		t.Errorf("%d searches", n)
 	}
-	out, _, err = run(s, "ACM-1") // last-used beats selected (ACC-D)
+	out, err = run("ACM-1") // last-used beats the issue's own (ACC-D)
 	if err != nil || acct(out) != "1000000004" || !strings.Contains(out, `"source":"last-used"`) {
 		t.Errorf("last-used: %v %s", err, out)
 	}
-	out, _, err = run(s, "HR-9") // no history: the issue's own
+	out, err = run("HR-9") // no history: the issue's own
 	if err != nil || acct(out) != "ACC-D" || !strings.Contains(out, `"source":"issue default"`) {
-		t.Errorf("selected: %v %s", err, out)
+		t.Errorf("own: %v %s", err, out)
 	}
-	s.acctField = ""
-	out, _, err = run(s, "HR-9")
+	is := f.issues["HR-9"]
+	is.acct = ""
+	f.issues["HR-9"] = is
+	out, err = run("HR-9")
 	if err == nil || !strings.Contains(out, `"errors":["no account for HR-9, pass --account"]`) {
 		t.Errorf("none: %v %s", err, out)
+	}
+	// an account that isn't offered for the issue is a warning, not an error
+	out, err = run("ACM-1", "--account", "NOPE")
+	if err != nil || !strings.Contains(out, "account NOPE is not in the issue's account list") {
+		t.Errorf("unlisted: %v %s", err, out)
+	}
+}
+
+func TestTempoLogUsesTheCanonicalKey(t *testing.T) {
+	f := newLogCloud(t)
+	f.alias = map[string]string{"ACM-OLD": "ACM-1"} // a moved issue: Jira answers with its current key
+	out, err := f.run("tempo", "log", "--issue", "acm-old", "--date", "2026-10-20", "--hours", "1", "--comment", "c")
+	if err != nil || !strings.Contains(out, "  ACM-1\t1\t1000000004(last-used)") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 
@@ -326,9 +277,9 @@ func TestTempoLogMidBatchFailure(t *testing.T) {
 	plan := `[{"date":"2026-10-20","issue":"ACM-1","hours":2,"comment":"a"},
 	          {"date":"2026-10-21","issue":"ACM-1","hours":2,"comment":"b"},
 	          {"date":"2026-10-22","issue":"ACM-1","hours":2,"comment":"c"}]`
-	s := newLogSrv(t)
-	s.writes, s.failOn = true, 2
-	out, calls, err := runCLI(t, s.handler, "tempo", "log", "--plan", writePlan(t, plan), "--apply")
+	f := newLogCloud(t)
+	f.writes, f.failOn = true, 2
+	out, err := f.run("tempo", "log", "--plan", writePlan(t, plan), "--apply")
 	if err == nil || exitCode(err, &bytes.Buffer{}) != 1 {
 		t.Fatalf("err %v", err)
 	}
@@ -338,13 +289,13 @@ func TestTempoLogMidBatchFailure(t *testing.T) {
 	if !strings.Contains(err.Error(), "2026-10-21 ACM-1") || !strings.Contains(err.Error(), "account not allowed") {
 		t.Errorf("err %v", err)
 	}
-	if n := len(creates(calls)); n != 2 {
+	if n := len(f.creating()); n != 2 {
 		t.Errorf("%d creates, want to stop after the failing second", n)
 	}
 
-	s = newLogSrv(t)
-	s.writes, s.failOn = true, 2
-	out, _, err = runCLI(t, s.handler, "tempo", "log", "--plan", writePlan(t, plan), "--apply", "--json")
+	f = newLogCloud(t)
+	f.writes, f.failOn = true, 2
+	out, err = f.run("tempo", "log", "--plan", writePlan(t, plan), "--apply", "--json")
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -360,61 +311,62 @@ func TestTempoLogMidBatchFailure(t *testing.T) {
 func TestTempoLogApproval(t *testing.T) {
 	week := "2026-10-19..2026-10-25"
 	args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--comment", "c"}
-	for _, status := range []string{"approved", "waiting_for_approval", "something_new"} {
-		set := func(s *logSrv) {
-			s.periods["2026-10-19"] = fakePeriod(status, "2026-10-19", "2026-10-25", 0, 0, 144000, "")
-		}
+	for _, status := range []string{"APPROVED", "IN_REVIEW", "SOMETHING_NEW"} {
 		// dry run: a warning, exit 0
-		s := newLogSrv(t)
-		set(s)
+		f := newLogCloud(t)
+		f.status["2026-10-19"] = status
 		errb := captureStderr(t)
-		if _, _, err := runCLI(t, s.handler, args...); err != nil {
+		if _, err := f.run(args...); err != nil {
 			t.Fatalf("%s dry run: %v", status, err)
 		}
 		if !strings.Contains(errb.String(), "warning: approval: period "+week+" is "+status) {
 			t.Errorf("%s: stderr %q", status, errb.String())
 		}
 		// --apply: an error, nothing written
-		s = newLogSrv(t)
-		set(s)
-		s.writes = true
+		f = newLogCloud(t)
+		f.status["2026-10-19"] = status
+		f.writes = true
 		errb = captureStderr(t)
-		_, calls, err := runCLI(t, s.handler, append(args, "--apply")...)
-		if err == nil || len(creates(calls)) != 0 || !strings.Contains(errb.String(), "error: approval: period "+week+" is "+status) {
-			t.Errorf("%s apply: err %v creates %d stderr %q", status, err, len(creates(calls)), errb.String())
+		_, err := f.run(append(args, "--apply")...)
+		if err == nil || len(f.creating()) != 0 || !strings.Contains(errb.String(), "error: approval: period "+week+" is "+status+", pass --force") {
+			t.Errorf("%s apply: err %v creates %d stderr %q", status, err, len(f.creating()), errb.String())
 		}
 		// --apply --force: written, warning kept
-		s = newLogSrv(t)
-		set(s)
-		s.writes = true
+		f = newLogCloud(t)
+		f.status["2026-10-19"] = status
+		f.writes = true
 		errb = captureStderr(t)
-		_, calls, err = runCLI(t, s.handler, append(args, "--apply", "--force")...)
-		if err != nil || len(creates(calls)) != 1 || !strings.Contains(errb.String(), "warning: approval: period "+week) {
-			t.Errorf("%s force: err %v creates %d stderr %q", status, err, len(creates(calls)), errb.String())
+		_, err = f.run(append(args, "--apply", "--force")...)
+		if err != nil || len(f.creating()) != 1 || !strings.Contains(errb.String(), "warning: approval: period "+week) {
+			t.Errorf("%s force: err %v creates %d stderr %q", status, err, len(f.creating()), errb.String())
 		}
 	}
-	// ready_to_submit and open pass silently
-	for _, status := range []string{"ready_to_submit", "open"} {
-		s := newLogSrv(t)
-		s.periods["2026-10-19"] = fakePeriod(status, "2026-10-19", "2026-10-25", 0, 0, 144000, "")
-		s.writes = true
-		errb := captureStderr(t)
-		_, calls, err := runCLI(t, s.handler, append(args, "--apply")...)
-		if err != nil || len(creates(calls)) != 1 || strings.Contains(errb.String(), "approval") {
-			t.Errorf("%s: err %v creates %d stderr %q", status, err, len(creates(calls)), errb.String())
-		}
+	// OPEN passes silently
+	f := newLogCloud(t)
+	f.writes = true
+	errb := captureStderr(t)
+	if _, err := f.run(append(args, "--apply")...); err != nil || len(f.creating()) != 1 || strings.Contains(errb.String(), "approval") {
+		t.Errorf("OPEN: err %v creates %d stderr %q", err, len(f.creating()), errb.String())
 	}
-	// the period is asked for with the Monday of the entry's week
-	s := newLogSrv(t)
-	_, calls, _ := runCLI(t, s.handler, args...)
-	found := false
-	for _, c := range calls {
-		if c.Path == "/rest/tempo-timesheets/4/timesheet-approval/current" && strings.Contains(c.RawQuery, "periodStartDate=2026-10-19") {
-			found = true
-		}
+	// the period is found from the entry's own date, then asked for with its exact bounds
+	if p := f.tempoCalls("GET", "/periods"); len(p) != 1 || p[0].RawQuery != "from=2026-10-20&to=2026-10-20" {
+		t.Errorf("periods %v", p)
 	}
-	if !found {
-		t.Error("no period query for the Monday")
+	if a := f.tempoCalls("GET", "/timesheet-approvals/user/"+acct1); len(a) != 1 || a[0].RawQuery != "from=2026-10-19&to=2026-10-25" {
+		t.Errorf("approvals %v", a)
+	}
+}
+
+func TestTempoLogOneApprovalLookupPerPeriod(t *testing.T) {
+	f := newLogCloud(t)
+	plan := `[{"date":"2026-10-19","issue":"ACM-1","hours":1,"comment":"a"},
+	          {"date":"2026-10-21","issue":"ACM-1","hours":1,"comment":"b"},
+	          {"date":"2026-10-26","issue":"ACM-1","hours":1,"comment":"c"}]`
+	if _, err := f.run("tempo", "log", "--plan", writePlan(t, plan)); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.tempoCalls("GET", "/periods")); n != 2 {
+		t.Errorf("%d period lookups for 2 weeks", n)
 	}
 }
 
@@ -438,33 +390,96 @@ func TestTempoLogUsageErrors(t *testing.T) {
 		"empty plan":         {"--plan", writePlan(t, `[]`)},
 		"plan without hours": {"--plan", writePlan(t, `[{"date":"2026-10-20","issue":"ACM-1"}]`)},
 	} {
-		s := newLogSrv(t)
-		_, calls, err := runCLI(t, s.handler, append([]string{"tempo", "log"}, args...)...)
+		f := newLogCloud(t)
+		_, err := f.run(append([]string{"tempo", "log"}, args...)...)
 		if err == nil || exitCode(err, &bytes.Buffer{}) != 2 {
 			t.Errorf("%s: err %v", name, err)
 		}
-		if len(calls) != 0 {
-			t.Errorf("%s: %d requests before the usage error", name, len(calls))
+		if n := len(f.jiraCalls) + len(f.tempoLog); n != 0 {
+			t.Errorf("%s: %d requests before the usage error", name, n)
+		}
+	}
+}
+
+func TestTempoLogUnknownIssueWritesNothing(t *testing.T) {
+	f := newLogCloud(t)
+	f.writes = true
+	_, err := f.run("tempo", "log", "--issue", "NOPE-1", "--date", "2026-10-20", "--hours", "1", "--apply")
+	if err == nil || !strings.Contains(err.Error(), "NOPE-1") || len(f.creating()) != 0 {
+		t.Errorf("err %v creates %d", err, len(f.creating()))
+	}
+}
+
+func TestTempoLogNonWorkingDayAndHoliday(t *testing.T) {
+	for _, typ := range []string{"HOLIDAY", "HOLIDAY_AND_NON_WORKING_DAY", "NON_WORKING_DAY"} {
+		f := newLogCloud(t)
+		f.schedule = append(f.schedule, fakeDay("2026-10-28", typ, 0, "X"))
+		f.writes = true
+		args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-28", "--hours", "1", "--comment", "c", "--apply"}
+		_, err := f.run(args...)
+		if err == nil || len(f.creating()) != 0 {
+			t.Errorf("%s: err %v creates %d", typ, err, len(f.creating()))
+		}
+		// --force borrows the nearest working day's hours (the 27th: 8h)
+		if _, err = f.run(append(args, "--force")...); err != nil || len(f.creating()) != 1 {
+			t.Errorf("%s --force: err %v creates %d", typ, err, len(f.creating()))
 		}
 	}
 }
 
 func TestTempoLogSkipsAlreadyLogged(t *testing.T) {
-	s := newLogSrv(t)
-	s.writes = true
-	s.worklogs = append(s.worklogs, fakeWorklog(55, "2026-10-20 09:00:00.000", "ACM-1", 7200, "1000000004", "c"))
+	f := newLogCloud(t)
+	f.writes = true
+	f.worklogs = append(f.worklogs, f.wl(55, "2026-10-20", "09:00:00", "ACM-1", 7200, "1000000004", "c"))
 	args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "2", "--comment", "c"}
-	out, _, err := runCLI(t, s.handler, args...)
+	out, err := f.run(args...)
 	if err != nil || !strings.Contains(out, "skip\t2026-10-20\tACM-1\t2\tskip: already logged as ID 55") {
 		t.Errorf("dry run: %v\n%s", err, out)
 	}
-	out, calls, err := runCLI(t, s.handler, append(args, "--apply")...)
-	if err != nil || out != "nothing to log: 1 already logged" || len(creates(calls)) != 0 {
+	out, err = f.run(append(args, "--apply")...)
+	if err != nil || out != "nothing to log: 1 already logged" || len(f.creating()) != 0 {
 		t.Errorf("apply: %v %q", err, out)
 	}
-	for _, c := range calls {
-		if c.Path == attrPath {
-			t.Error("looked up the attribute with nothing to write")
-		}
+	// a fill is skipped too when its issue and comment exist, before it is resolved
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "fill", "--comment", "c")
+	if err != nil || !strings.Contains(out, fillSkipNote) {
+		t.Errorf("fill: %v\n%s", err, out)
+	}
+}
+
+func TestTempoLogDuplicateMatchesByIssueIDWhenJiraHidesTheKey(t *testing.T) {
+	f := newLogCloud(t)
+	f.writes = true
+	f.hidden = map[int]bool{101: true} // the search no longer returns ACM-1
+	f.worklogs = append(f.worklogs, f.wl(55, "2026-10-20", "09:00:00", "ACM-1", 7200, "1000000004", "c"))
+	args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "2", "--comment", "c", "--apply"}
+	out, err := f.run(args...)
+	if err != nil || out != "nothing to log: 1 already logged" || len(f.creating()) != 0 {
+		t.Errorf("%v %q creates %d", err, out, len(f.creating()))
+	}
+}
+
+func TestTempoLogClosedAccounts(t *testing.T) {
+	// --account naming a closed account is an error and nothing is written
+	f := newLogCloud(t)
+	f.writes = true
+	out, err := f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--account", "OLD", "--apply", "--json")
+	if err == nil || len(f.creating()) != 0 || !strings.Contains(out, "account OLD is not OPEN in Tempo") {
+		t.Errorf("err %v creates %d out %s", err, len(f.creating()), out)
+	}
+	// the issue's own account is closed: no default, so --account is required
+	f = newLogCloud(t)
+	f.worklogs = nil
+	f.issues["ACM-1"] = fakeIssue{101, "10015", "OLD"} // own account OLD is closed (linked, id 4)
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--json")
+	if err == nil || !strings.Contains(out, "no account for ACM-1, pass --account") {
+		t.Errorf("err %v out %s", err, out)
+	}
+	// a last-used account that has been closed since is skipped
+	f = newLogCloud(t)
+	f.worklogs = []map[string]any{f.wl(1, "2026-10-05", "09:00:00", "ACM-1", 3600, "OLD", "old")}
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--json")
+	if err != nil || !strings.Contains(out, `"account":"ACC-D"`) || !strings.Contains(out, `"source":"issue default"`) {
+		t.Errorf("err %v out %s", err, out)
 	}
 }

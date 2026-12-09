@@ -5,8 +5,8 @@ package main
 // so nothing here can reach a real Jira instance.
 
 import (
-	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +14,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,7 +39,20 @@ func (c call) json(t *testing.T) map[string]any {
 }
 
 // seedConfig, when set by a test, is written to the temp config file before run.
+// "{{URL}}" in it, and in runCLI's arguments, becomes the fake server's URL.
 var seedConfig string
+
+// seedTempoURL and seedTempoToken, when set, become TEMPO_URL and TEMPO_TOKEN
+// for the run (a second fake server for the Tempo API).
+var seedTempoURL, seedTempoToken string
+
+// primeRun, when set by a test, runs after the fake server starts and before
+// the CLI, with the server's URL (to seed keychain items named after it).
+var primeRun func(serverURL string)
+
+func basicAuth(email, token string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(email+":"+token))
+}
 
 // runCLI runs the CLI against a fake server and returns stdout, the recorded
 // requests and run's error.
@@ -55,14 +69,23 @@ func runCLI(t *testing.T, h func(c call, w http.ResponseWriter), args ...string)
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("JIRA_URL", srv.URL)
+	t.Setenv("JIRA_API_URL", srv.URL) // settled route: no tenant_info lookups
+	t.Setenv("JIRA_EMAIL", "tester@example.com")
 	t.Setenv("JIRA_TOKEN", "test-token")
-	t.Setenv("JIRA_USER", "")
-	t.Setenv("JIRA_PASSWORD", "")
+	t.Setenv("TEMPO_TOKEN", seedTempoToken)
+	t.Setenv("TEMPO_URL", seedTempoURL)
+	if primeRun != nil {
+		primeRun(srv.URL)
+		t.Cleanup(func() { primeRun = nil })
+	}
+	for i, a := range args {
+		args[i] = strings.ReplaceAll(a, "{{URL}}", srv.URL)
+	}
 	t.Setenv("JIRA_CA_FILE", "")
 	t.Setenv("JIRA_INSECURE", "")
 	t.Setenv("JIRA_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	if seedConfig != "" {
-		if err := os.WriteFile(os.Getenv("JIRA_CONFIG"), []byte(seedConfig), 0o600); err != nil {
+		if err := os.WriteFile(os.Getenv("JIRA_CONFIG"), []byte(strings.ReplaceAll(seedConfig, "{{URL}}", srv.URL)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,12 +114,35 @@ func okJSON(body string) func(call, http.ResponseWriter) {
 
 func noContent(_ call, w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) }
 
+const (
+	acct1 = "557058:00000000-0000-0000-0000-000000000001"
+	acct2 = "557058:00000000-0000-0000-0000-000000000002"
+	acct3 = "557058:00000000-0000-0000-0000-000000000003"
+)
+
+// userHandler serves the user endpoints from the Cloud fixtures (assignable
+// search: users 1-3) and answers everything else with st and body.
+func userHandler(t *testing.T, st int, body string) func(c call, w http.ResponseWriter) {
+	assignable := fixtureList(t, "assignable")
+	return func(c call, w http.ResponseWriter) {
+		switch c.Path {
+		case "/rest/api/2/user/assignable/search":
+			json.NewEncoder(w).Encode(assignable)
+		case "/rest/api/2/myself":
+			json.NewEncoder(w).Encode(fixture(t, "myself"))
+		case "/rest/api/2/user":
+			json.NewEncoder(w).Encode(fixture(t, "user_other"))
+		default:
+			w.WriteHeader(st)
+			w.Write([]byte(body))
+		}
+	}
+}
+
 func TestIssueCreateSendsFields(t *testing.T) {
-	out, calls, err := runCLI(t, func(c call, w http.ResponseWriter) {
-		w.WriteHeader(http.StatusCreated)
-		w.Write([]byte(`{"id":"1","key":"ACM-99"}`))
-	}, "issue", "create", "--project", "ACM", "--type", "Bug", "--summary", "Broken",
-		"--description", "h1. Hi", "--assignee", "jdoe", "--label", "a", "--label", "b",
+	out, calls, err := runCLI(t, userHandler(t, http.StatusCreated, `{"id":"1","key":"ACM-99"}`),
+		"issue", "create", "--project", "ACM", "--type", "Bug", "--summary", "Broken",
+		"--description", "h1. Hi", "--assignee", "User 2", "--label", "a", "--label", "b",
 		"--field", `customfield_10010={"value":"X"}`, "--field", "customfield_2=42")
 	if err != nil {
 		t.Fatal(err)
@@ -104,25 +150,54 @@ func TestIssueCreateSendsFields(t *testing.T) {
 	if out != "ACM-99" {
 		t.Fatalf("stdout = %q", out)
 	}
-	if len(calls) != 1 || calls[0].Method != "POST" || calls[0].Path != "/rest/api/2/issue" {
+	// The name is resolved among the users assignable in the project, then the issue is created.
+	if len(calls) != 2 || calls[0].Method != "GET" || calls[0].Path != "/rest/api/2/user/assignable/search" {
 		t.Fatalf("calls = %+v", calls)
 	}
-	if got := calls[0].Header.Get("Authorization"); got != "Bearer test-token" {
+	if q, _ := url.ParseQuery(calls[0].RawQuery); q.Get("project") != "ACM" || q.Get("query") != "User 2" || q.Get("issueKey") != "" {
+		t.Errorf("assignable query = %s", calls[0].RawQuery)
+	}
+	if calls[1].Method != "POST" || calls[1].Path != "/rest/api/2/issue" {
+		t.Fatalf("calls = %+v", calls)
+	}
+	if got := calls[1].Header.Get("Authorization"); got != basicAuth("tester@example.com", "test-token") {
 		t.Fatalf("Authorization = %q", got)
 	}
-	f := calls[0].json(t)["fields"].(map[string]any)
+	f := calls[1].json(t)["fields"].(map[string]any)
 	want := map[string]any{
 		"project":           map[string]any{"key": "ACM"},
 		"issuetype":         map[string]any{"name": "Bug"},
 		"summary":           "Broken",
 		"description":       "h1. Hi",
-		"assignee":          map[string]any{"name": "jdoe"},
+		"assignee":          map[string]any{"accountId": acct2},
 		"labels":            []any{"a", "b"},
 		"customfield_10010": map[string]any{"value": "X"},
 		"customfield_2":     float64(42),
 	}
 	if !reflect.DeepEqual(f, want) {
 		t.Fatalf("fields = %v\nwant   %v", f, want)
+	}
+}
+
+func TestIssueCreateWithoutAssigneeSendsNone(t *testing.T) {
+	_, calls, err := runCLI(t, okJSON(`{"id":"1","key":"ACM-99"}`), "issue", "create", "--project", "ACM", "--type", "Bug", "--summary", "S")
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("err %v calls %d", err, len(calls))
+	}
+	if _, ok := calls[0].json(t)["fields"].(map[string]any)["assignee"]; ok {
+		t.Errorf("body = %s", calls[0].Body)
+	}
+}
+
+func TestIssueCreateUnknownAssigneeCreatesNothing(t *testing.T) {
+	_, calls, err := runCLI(t, okJSON(`[]`), "issue", "create", "--project", "ACM", "--type", "Bug", "--summary", "S", "--assignee", "Nobody")
+	if err == nil || !strings.Contains(err.Error(), `no user matches "Nobody"`) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, c := range calls {
+		if c.Method == "POST" {
+			t.Fatalf("unexpected POST %+v", c)
+		}
 	}
 }
 
@@ -257,27 +332,81 @@ func TestIssueTransitionWithoutToIsReadOnly(t *testing.T) {
 
 func TestIssueAssign(t *testing.T) {
 	cases := []struct {
-		args []string
-		body map[string]any
-		out  string
+		args  []string
+		reads []string // paths of the lookups before the PUT
+		body  map[string]any
+		out   string
+		json  string
 	}{
-		{[]string{"--user", "jdoe"}, map[string]any{"name": "jdoe"}, "ACM-1 assigned to jdoe"},
-		{[]string{"--unassign"}, map[string]any{"name": nil}, "ACM-1 unassigned"},
-		{[]string{"--user", ""}, map[string]any{"name": nil}, "ACM-1 unassigned"},
+		{[]string{"--user", "User 2"}, []string{"/rest/api/2/user/assignable/search"}, map[string]any{"accountId": acct2},
+			"ACM-1 assigned to User 2 (" + acct2 + ")", `{"assignee":{"accountId":"` + acct2 + `","displayName":"User 2"},"key":"ACM-1"}`},
+		{[]string{"--user", "me"}, []string{"/rest/api/2/myself"}, map[string]any{"accountId": acct1},
+			"ACM-1 assigned to User 1 (" + acct1 + ")", ""},
+		{[]string{"--user", acct3}, []string{"/rest/api/2/user"}, map[string]any{"accountId": acct3},
+			"ACM-1 assigned to User 3 (" + acct3 + ")", ""},
+		{[]string{"--user", "user2@example.com"}, []string{"/rest/api/2/user/assignable/search"}, map[string]any{"accountId": acct2},
+			"ACM-1 assigned to User 2 (" + acct2 + ")", ""},
+		{[]string{"--user", "-1"}, nil, map[string]any{"accountId": "-1"}, "ACM-1 assigned to the automatic assignee", ""},
+		{[]string{"--unassign"}, nil, map[string]any{"accountId": nil}, "ACM-1 unassigned", `{"assignee":null,"key":"ACM-1"}`},
+		{[]string{"--user", ""}, nil, map[string]any{"accountId": nil}, "ACM-1 unassigned", ""},
 	}
 	for _, c := range cases {
-		out, calls, err := runCLI(t, noContent, append([]string{"issue", "assign", "ACM-1"}, c.args...)...)
+		out, calls, err := runCLI(t, userHandler(t, http.StatusNoContent, ""), append([]string{"issue", "assign", "ACM-1"}, c.args...)...)
 		if err != nil {
 			t.Fatalf("%v: %v", c.args, err)
 		}
 		if out != c.out {
 			t.Errorf("%v: stdout = %q, want %q", c.args, out, c.out)
 		}
-		if len(calls) != 1 || calls[0].Method != "PUT" || calls[0].Path != "/rest/api/2/issue/ACM-1/assignee" {
+		if len(calls) != len(c.reads)+1 {
 			t.Fatalf("%v: calls = %+v", c.args, calls)
 		}
-		if !reflect.DeepEqual(calls[0].json(t), c.body) {
-			t.Errorf("%v: body = %s", c.args, calls[0].Body)
+		for i, p := range c.reads {
+			if calls[i].Method != "GET" || calls[i].Path != p {
+				t.Errorf("%v: call %d = %s %s, want GET %s", c.args, i, calls[i].Method, calls[i].Path, p)
+			}
+		}
+		put := calls[len(calls)-1]
+		if put.Method != "PUT" || put.Path != "/rest/api/2/issue/ACM-1/assignee" {
+			t.Fatalf("%v: calls = %+v", c.args, calls)
+		}
+		if !reflect.DeepEqual(put.json(t), c.body) {
+			t.Errorf("%v: body = %s", c.args, put.Body)
+		}
+		if len(c.reads) > 0 && c.reads[0] == "/rest/api/2/user/assignable/search" {
+			if q, _ := url.ParseQuery(calls[0].RawQuery); q.Get("issueKey") != "ACM-1" || q.Get("project") != "" {
+				t.Errorf("%v: assignable query = %s", c.args, calls[0].RawQuery)
+			}
+		}
+		if c.json != "" {
+			out, _, err := runCLI(t, userHandler(t, http.StatusNoContent, ""), append([]string{"issue", "assign", "ACM-1", "--json"}, c.args...)...)
+			if err != nil || out != c.json {
+				t.Errorf("%v --json: %q err %v, want %q", c.args, out, err, c.json)
+			}
+		}
+	}
+}
+
+func TestIssueAssignAmbiguousOrUnknownSendsNoPut(t *testing.T) {
+	for _, tc := range []struct{ user, want string }{
+		{"User", "User 1 <user1@example.com> " + acct1}, // three substring matches, none exact
+		{"zzz", ""},
+	} {
+		h := userHandler(t, http.StatusNoContent, "")
+		if tc.user == "zzz" {
+			h = func(c call, w http.ResponseWriter) { w.Write([]byte(`[]`)) }
+		}
+		_, calls, err := runCLI(t, h, "issue", "assign", "ACM-1", "--user", tc.user)
+		if err == nil {
+			t.Fatalf("%s: no error", tc.user)
+		}
+		if tc.want != "" && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to list %q", tc.user, err, tc.want)
+		}
+		for _, c := range calls {
+			if c.Method == "PUT" {
+				t.Errorf("%s: unexpected PUT", tc.user)
+			}
 		}
 	}
 }
@@ -338,37 +467,12 @@ func TestIssueAttachErrors(t *testing.T) {
 	}
 }
 
-func TestLoginWritesConfigWith0600AndMakesNoRequest(t *testing.T) {
-	_, calls, err := runCLI(t, nil, "login", "--url", "https://jira.example.com/", "--token", "pat-123", "--insecure")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(calls) != 0 {
-		t.Fatalf("login made %d request(s)", len(calls))
-	}
-	path := os.Getenv("JIRA_CONFIG")
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
-	}
-	data, _ := os.ReadFile(path)
-	var saved map[string]any
-	if err := json.Unmarshal(data, &saved); err != nil {
-		t.Fatal(err)
-	}
-	if saved["url"] != "https://jira.example.com" || saved["token"] != "pat-123" || saved["insecure"] != true {
-		t.Fatalf("saved config = %v", saved)
-	}
-}
-
 func TestWriteCommandsFailWithoutCredentials(t *testing.T) {
 	// No URL/token anywhere: must error out before any request is possible.
 	t.Setenv("JIRA_URL", "")
 	t.Setenv("JIRA_TOKEN", "")
-	t.Setenv("JIRA_USER", "")
+	t.Setenv("JIRA_API_URL", "")
+	t.Setenv("JIRA_EMAIL", "")
 	t.Setenv("JIRA_CONFIG", filepath.Join(t.TempDir(), "none.json"))
 	for _, args := range [][]string{
 		{"issue", "create", "--project", "K", "--type", "Bug", "--summary", "S"},
@@ -395,38 +499,6 @@ func readSavedConfig(t *testing.T) map[string]any {
 	return m
 }
 
-// The env vars runCLI sets (JIRA_URL = fake server, JIRA_TOKEN = test-token)
-// must never be written to the config file by login.
-func TestLoginDoesNotPersistEnvironment(t *testing.T) {
-	seedConfig = `{"url":"https://file.example.com","token":"file-token"}`
-	t.Cleanup(func() { seedConfig = "" })
-	_, _, err := runCLI(t, nil, "login", "--user", "bob", "--password", "pw")
-	if err != nil {
-		t.Fatal(err)
-	}
-	saved := readSavedConfig(t)
-	// --user/--password replace the file token (a token would shadow them).
-	want := map[string]any{"url": "https://file.example.com", "username": "bob", "password": "pw"}
-	if !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved = %v\nwant  %v", saved, want)
-	}
-	if data, _ := os.ReadFile(os.Getenv("JIRA_CONFIG")); strings.Contains(string(data), "test-token") {
-		t.Fatal("environment token leaked into config file")
-	}
-}
-
-func TestLoginFlagsOverrideFileValues(t *testing.T) {
-	seedConfig = `{"url":"https://old.example.com","token":"old"}`
-	t.Cleanup(func() { seedConfig = "" })
-	if _, _, err := runCLI(t, nil, "login", "--url", "https://new.example.com", "--token", "new"); err != nil {
-		t.Fatal(err)
-	}
-	saved := readSavedConfig(t)
-	if saved["url"] != "https://new.example.com" || saved["token"] != "new" {
-		t.Fatalf("saved = %v", saved)
-	}
-}
-
 // withStdin replaces os.Stdin with a pipe holding s for the test's duration.
 func withStdin(t *testing.T, s string) {
 	t.Helper()
@@ -439,204 +511,6 @@ func withStdin(t *testing.T, s string) {
 	old := os.Stdin
 	os.Stdin = r
 	t.Cleanup(func() { os.Stdin = old; r.Close() })
-}
-
-func TestLoginUserPasswordReplacesFileToken(t *testing.T) {
-	seedConfig = `{"url":"https://file.example.com","token":"file-token"}`
-	t.Cleanup(func() { seedConfig = "" })
-	if _, _, err := runCLI(t, nil, "login", "--user", "bob", "--password", "pw"); err != nil {
-		t.Fatal(err)
-	}
-	saved := readSavedConfig(t)
-	want := map[string]any{"url": "https://file.example.com", "username": "bob", "password": "pw"}
-	if !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved = %v\nwant  %v", saved, want)
-	}
-	if data, _ := os.ReadFile(os.Getenv("JIRA_CONFIG")); strings.Contains(string(data), "test-token") {
-		t.Fatal("environment token leaked into config file")
-	}
-}
-
-func TestLoginTokenReplacesFileBasicAuth(t *testing.T) {
-	seedConfig = `{"url":"https://file.example.com","username":"bob","password":"pw"}`
-	t.Cleanup(func() { seedConfig = "" })
-	if _, _, err := runCLI(t, nil, "login", "--token", "pat"); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"url": "https://file.example.com", "token": "pat"}
-	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved = %v\nwant  %v", saved, want)
-	}
-}
-
-func TestLoginRejectsTokenWithUserFlags(t *testing.T) {
-	_, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--token", "t", "--user", "bob")
-	var ue usageError
-	if !errors.As(err, &ue) {
-		t.Fatalf("err = %v, want usageError", err)
-	}
-}
-
-// Credentials saved for server A must not survive a login to server B.
-func TestLoginNewHostDropsStoredCredentials(t *testing.T) {
-	seedConfig = `{"url":"https://a.example.com","token":"a-pat","username":"u","password":"p"}`
-	t.Cleanup(func() { seedConfig = "" })
-	withStdin(t, "  b-pat \r\n")
-	if _, _, err := runCLI(t, nil, "login", "--url", "https://b.example.com"); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"url": "https://b.example.com", "token": "b-pat"}
-	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved = %v\nwant  %v", saved, want)
-	}
-}
-
-func TestLoginSameHostKeepsStoredCredentials(t *testing.T) {
-	seedConfig = `{"url":"https://a.example.com","token":"a-pat"}`
-	t.Cleanup(func() { seedConfig = "" })
-	if _, _, err := runCLI(t, nil, "login", "--url", "https://A.example.com:443/"); err != nil {
-		t.Fatal(err)
-	}
-	saved := readSavedConfig(t)
-	if saved["token"] != "a-pat" || saved["url"] != "https://A.example.com:443" {
-		t.Fatalf("saved = %v", saved)
-	}
-}
-
-func TestLoginUserWithoutPasswordIsUsageError(t *testing.T) {
-	withStdin(t, "")
-	_, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--user", "bob")
-	var ue usageError
-	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "--password") {
-		t.Fatalf("err = %v, want usageError naming --password", err)
-	}
-	if _, statErr := os.Stat(os.Getenv("JIRA_CONFIG")); statErr == nil {
-		t.Fatal("config was written despite the error")
-	}
-}
-
-func TestLoginRejectsPositionalArguments(t *testing.T) {
-	_, _, err := runCLI(t, nil, "login", "https://j.example.com", "--token", "t")
-	var ue usageError
-	if !errors.As(err, &ue) {
-		t.Fatalf("err = %v, want usageError", err)
-	}
-	if _, statErr := os.Stat(os.Getenv("JIRA_CONFIG")); statErr == nil {
-		t.Fatal("config was written despite the error")
-	}
-}
-
-func TestLoginSavesAbsoluteCAFile(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	if err := os.WriteFile("corp-ca.pem", []byte("pem"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--token", "t", "--ca-file", "./corp-ca.pem"); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := readSavedConfig(t)["ca_file"].(string)
-	if !filepath.IsAbs(got) || filepath.Base(got) != "corp-ca.pem" {
-		t.Fatalf("ca_file = %q, want absolute path to corp-ca.pem", got)
-	}
-	// A missing file is a clear error and nothing is saved.
-	_, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--token", "t", "--ca-file", "./nope.pem")
-	if err == nil || !strings.Contains(err.Error(), "--ca-file") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestLoginPromptsTrimmedToken(t *testing.T) {
-	withStdin(t, " https://j.example.com/ \r\n pat-from-prompt\r\n")
-	if _, _, err := runCLI(t, nil, "login"); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"url": "https://j.example.com", "token": "pat-from-prompt"}
-	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved = %v\nwant  %v", saved, want)
-	}
-}
-
-func TestLoginNewHostDropsInsecureAndCAFile(t *testing.T) {
-	seedConfig = `{"url":"https://test.example.com","token":"t","insecure":true,"ca_file":"/etc/test-ca.pem"}`
-	t.Cleanup(func() { seedConfig = "" })
-	if _, _, err := runCLI(t, nil, "login", "--url", "https://prod.example.com", "--token", "P"); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"url": "https://prod.example.com", "token": "P"}
-	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved = %v\nwant  %v", saved, want)
-	}
-	// Passing it again on the same invocation keeps it.
-	if _, _, err := runCLI(t, nil, "login", "--url", "https://other.example.com", "--token", "P", "--insecure"); err != nil {
-		t.Fatal(err)
-	}
-	if saved := readSavedConfig(t); saved["insecure"] != true {
-		t.Fatalf("saved = %v, want insecure kept", saved)
-	}
-}
-
-func TestLoginExplicitInsecureFalseAndEmptyCAFileClear(t *testing.T) {
-	seedConfig = `{"url":"https://a.example.com","token":"t","insecure":true,"ca_file":"/etc/test-ca.pem"}`
-	t.Cleanup(func() { seedConfig = "" })
-	if _, _, err := runCLI(t, nil, "login", "--insecure=false", "--ca-file", ""); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"url": "https://a.example.com", "token": "t"}
-	if saved := readSavedConfig(t); !reflect.DeepEqual(saved, want) {
-		t.Fatalf("saved = %v\nwant  %v", saved, want)
-	}
-}
-
-func TestLoginNewUserDropsSavedPassword(t *testing.T) {
-	seedConfig = `{"url":"https://a.example.com","username":"alice","password":"alicepw"}`
-	t.Cleanup(func() { seedConfig = "" })
-	withStdin(t, "")
-	_, _, err := runCLI(t, nil, "login", "--user", "bob")
-	var ue usageError
-	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "--password") {
-		t.Fatalf("err = %v, want usageError naming --password", err)
-	}
-	if saved := readSavedConfig(t); saved["username"] != "alice" || saved["password"] != "alicepw" {
-		t.Fatalf("config changed despite the error: %v", saved)
-	}
-	// The same user re-passed keeps the saved password.
-	if _, _, err := runCLI(t, nil, "login", "--user", "alice"); err != nil {
-		t.Fatal(err)
-	}
-	if saved := readSavedConfig(t); saved["password"] != "alicepw" {
-		t.Fatalf("saved = %v, want password kept", saved)
-	}
-}
-
-func TestLoginPasswordWithoutUserIsUsageError(t *testing.T) {
-	seedConfig = `{"url":"https://a.example.com","token":"tok"}`
-	t.Cleanup(func() { seedConfig = "" })
-	withStdin(t, "newtoken\n")
-	_, _, err := runCLI(t, nil, "login", "--password", "pw")
-	var ue usageError
-	if !errors.As(err, &ue) || !strings.Contains(err.Error(), "--user") {
-		t.Fatalf("err = %v, want usageError naming --user", err)
-	}
-	if saved := readSavedConfig(t); saved["token"] != "tok" || saved["password"] != nil {
-		t.Fatalf("config changed despite the error: %v", saved)
-	}
-}
-
-func TestLoginPasswordIsNotTrimmed(t *testing.T) {
-	if _, _, err := runCLI(t, nil, "login", "--url", "https://j.example.com", "--user", "bob", "--password", "  pw "); err != nil {
-		t.Fatal(err)
-	}
-	if got := readSavedConfig(t)["password"]; got != "  pw " {
-		t.Fatalf("password = %q, want verbatim", got)
-	}
-	// A prompted value only loses its line ending.
-	for in, want := range map[string]string{" pw \r\n": " pw ", " pw \n": " pw ", " pw ": " pw "} {
-		got, err := promptLine(bufio.NewReader(strings.NewReader(in)), "Password", false)
-		if err != nil || got != want {
-			t.Fatalf("promptLine(%q) = %q, %v; want %q", in, got, err, want)
-		}
-	}
 }
 
 func TestIssueAttachFIFOIsSpooled(t *testing.T) {

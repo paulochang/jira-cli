@@ -1,0 +1,9 @@
+{
+  "self": "https://api.tempo.io/4/worklogs/issue/239284?offset=0&limit=1",
+  "metadata": {
+    "count": 0,
+    "offset": 0,
+    "limit": 1
+  },
+  "results": []
+}

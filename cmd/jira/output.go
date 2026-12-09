@@ -28,7 +28,7 @@ var userKeys = map[string]bool{
 // parent key; a top-level user object (`me`) has no parent key, so it keeps
 // its emailAddress and the rest.
 func shapeNoise(parent string, m map[string]any) []string {
-	userNoise := []string{"active", "key", "emailAddress", "timeZone"}
+	userNoise := []string{"active", "emailAddress", "timeZone", "accountType", "locale", "guest"}
 	switch {
 	case userKeys[parent]:
 		if _, ok := m["displayName"]; ok {
@@ -292,7 +292,7 @@ func str(m map[string]any, path ...string) string {
 	}
 }
 
-// flat renders any JSON value as compact text. Users show as their username,
+// flat renders any JSON value as compact text. Users show as their display name (the accountId survives in --json),
 // compound fields (comments, issue links, attachments, subtasks, worklogs)
 // get one compact line per entry, other objects collapse to their display
 // name (displayName, name, value, key or summary) and lists are comma-joined.
@@ -318,7 +318,7 @@ func flat(v any) string {
 		return strings.Join(parts, ",")
 	case map[string]any:
 		if isUser(t) {
-			return t["name"].(string)
+			return t["displayName"].(string)
 		}
 		for _, k := range []string{"comments", "worklogs"} { // paged envelopes
 			if es, ok := t[k].([]any); ok {
@@ -351,21 +351,12 @@ func flatField(name string, v any) string {
 	return flat(v)
 }
 
-// isUser reports whether m is a user object: it has name and displayName plus
-// at least one other user-only key (so a component or project is not one).
+// isUser reports whether m is a Jira Cloud user object: an accountId and a
+// displayName (which a component, project or status never has).
 func isUser(m map[string]any) bool {
-	if _, ok := m["name"].(string); !ok {
-		return false
-	}
-	if _, ok := m["displayName"].(string); !ok {
-		return false
-	}
-	for _, k := range []string{"key", "emailAddress", "active", "timeZone"} {
-		if _, ok := m[k]; ok {
-			return true
-		}
-	}
-	return false
+	_, ok := m["accountId"].(string)
+	_, ok2 := m["displayName"].(string)
+	return ok && ok2
 }
 
 // flatEntry renders one comment, worklog, issue link, attachment or issue
@@ -375,13 +366,10 @@ func flatEntry(m map[string]any) (string, bool) {
 	switch {
 	case hasAuthor && m["body"] != nil: // comment
 		who := str(m, "author", "displayName")
-		if u := str(m, "author", "name"); u != "" && u != who {
-			who = strings.TrimSpace(who + " (" + u + ")")
-		}
 		body, _ := m["body"].(string)
 		return who + " " + date(str(m, "created")) + ": " + compactWiki(body), true
 	case m["timeSpent"] != nil: // worklog
-		return strings.Join(strings.Fields(str(m, "author", "name")+" "+str(m, "timeSpent")+" "+date(str(m, "started"))), " "), true
+		return strings.Join(strings.Fields(str(m, "author", "displayName")+" "+str(m, "timeSpent")+" "+date(str(m, "started"))), " "), true
 	case m["outwardIssue"] != nil || m["inwardIssue"] != nil: // issue link
 		dir, other := "outward", m["outwardIssue"]
 		if other == nil {
