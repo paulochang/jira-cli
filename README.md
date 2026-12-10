@@ -1,0 +1,104 @@
+# jira
+
+`jira` is a small program you run in the Terminal to work with your company's Jira Cloud and its Tempo timesheets. A program like this is called a command-line tool, or CLI: you type a command, press Enter, and it prints the answer as text.
+
+People can use it directly. Claude Code can use it too, through a skill called `jira-cli` that comes with the installer. The default output is kept short (plain tables and `key: value` lines, with Jira's extra fields left out) so it is quick to read and cheap for Claude to process.
+
+It talks to Jira Cloud (REST API v2) and Tempo Cloud (API v4). Jira Server is no longer supported.
+
+## What you can do with it
+
+Look at one issue:
+
+```
+jira issue view ACM-1234
+```
+
+Search with JQL, which is Jira's query language (the same text you type into Jira's advanced search):
+
+```
+jira issue list --jql "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC" --limit 20
+```
+
+Show only the fields you care about:
+
+```
+jira issue view ACM-1234 --fields summary,status,fixVersions
+```
+
+Find a board and list its active sprints:
+
+```
+jira board list --project ACM
+jira sprint list --board 123 --state active
+```
+
+Check your Tempo hours. Tempo is the timesheet app inside Jira.
+
+```
+jira tempo list          # your logged time entries (worklogs) this week
+jira tempo day           # per day: required, logged and remaining hours
+jira tempo period        # the approval period (the stretch of time your timesheet is approved for) you are in, and its status
+```
+
+`jira help` lists every command, and `jira <command> -h` lists the flags of one command. Add `--json` to any command when a program needs exact values instead of a table.
+
+## Safety
+
+Reading is always safe. Commands that change something are `issue create`, `issue comment`, `issue transition --to`, `issue assign`, `issue attach`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
+
+The Tempo write commands are dry runs by default. A dry run is a rehearsal: the tool reads what it needs, shows what it would book, and sends nothing. Nothing is written until you add `--apply`:
+
+```
+jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code review"
+jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code review" --apply
+```
+
+Check the first output before you run the second. The tool also refuses to book more than a day's required hours, skips entries that are already logged, and asks for `--force` before touching a non-working day or a period that is no longer open.
+
+None of the Jira or Tempo write commands has been run against the live site yet. The tests use fake servers, so the first real write may fail in ways the tests did not catch. Run the dry run first and tell the maintainer if something looks wrong.
+
+## Getting started
+
+### For colleagues (macOS)
+
+You need the installer, `jira-VERSION.dmg`, from whoever maintains the tool. Open it and run the `.pkg` inside. It installs three things: the `jira` command, an app called Jira Setup in Applications, and the Claude Code plugin files.
+
+Jira Setup needs macOS 15 or later. Open it from Applications. It asks for three things.
+
+- Your Atlassian email.
+- A Jira API token. An API token is a long password made for programs. You create it on Atlassian's account page, and the app links to it.
+- Optionally, a Tempo API token, which you need for the `tempo` commands. You create it in Tempo's settings under API Integration.
+
+Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads).
+
+Never paste a token into a chat. Jira Setup is the place for it.
+
+### For developers
+
+You need Go (the version in `go.mod`). The code uses only Go's standard library. From the repository root:
+
+```
+go build ./...             # compile
+go vet ./... && gofmt -l . # lint; gofmt should print nothing
+go test ./...              # all tests, fully offline
+go install ./cmd/jira      # installs the binary to ~/go/bin/jira
+```
+
+The tests never contact a real Jira. They use local fake servers, and any new test should do the same.
+
+To run against the real site, set the environment variables `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` (and `TEMPO_TOKEN` for Tempo), for example `export JIRA_URL=https://example.atlassian.net`, or run `jira login` once. The tool never reads a `.env` file itself.
+
+Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh VERSION` produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so use a new `VERSION` whenever `skill/jira-cli/SKILL.md` changes.
+
+## How the code is laid out
+
+- `cmd/jira` has the commands and everything printed to the screen, one file per command group.
+- `internal/client` is the only code that makes HTTP requests. It keeps the Jira and Tempo credentials apart so neither token can reach the other service.
+- `internal/config` loads settings from the config file and environment variables, and stores tokens in the macOS keychain.
+- `macos` has the Jira Setup app, a single SwiftUI file.
+- `skill/jira-cli` is the source of the Claude skill.
+- `scripts` has the packaging script.
+- `testdata/cloud` holds sanitised Jira and Tempo responses used by the tests.
+
+`CLAUDE.md` describes the design and the conventions in detail, and `docs/` has the Cloud migration plan and the notes from probing the live API.
