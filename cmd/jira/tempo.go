@@ -14,24 +14,25 @@ import (
 var now = time.Now
 
 func cmdTempo(args []string) error {
-	if len(args) > 0 {
-		rest := args[1:]
-		switch args[0] {
-		case "list":
-			return tempoList(rest)
-		case "day":
-			return tempoDay(rest)
-		case "period":
-			return tempoPeriod(rest)
-		case "accounts":
-			return tempoAccounts(rest)
-		case "log":
-			return tempoLog(rest)
-		case "edit":
-			return tempoEdit(rest)
-		case "delete":
-			return tempoDelete(rest)
-		}
+	if err := checkGroup("tempo", args); err != nil {
+		return err
+	}
+	rest := args[1:]
+	switch args[0] {
+	case "list":
+		return tempoList(rest)
+	case "day":
+		return tempoDay(rest)
+	case "period":
+		return tempoPeriod(rest)
+	case "accounts":
+		return tempoAccounts(rest)
+	case "log":
+		return tempoLog(rest)
+	case "edit":
+		return tempoEdit(rest)
+	case "delete":
+		return tempoDelete(rest)
 	}
 	return usageError("tempo: expected subcommand list, day, period, accounts, log, edit or delete")
 }

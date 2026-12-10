@@ -1,10 +1,10 @@
 # Plan: Jira Cloud + Tempo Cloud (Server support removed)
 
-Status: implemented (phases 1-4), 2026-12-09, branch `jira-cloud`; pending review and live verification (phase 5).
+Status: implemented (phases 1-4) and merged to main, 2026-12-09; live verification (phase 5) is read-only so far, and no write has been run live.
 
 User decisions (2026-12-09): **Cloud only** (Server 9.17.4 is retired), **Tempo Cloud included**, Jira **REST v2** on Cloud (descriptions and comments stay wiki-markup strings), live verification with **read commands only** against `example.atlassian.net` (1Password Environment `OP_ENV_JIRA`).
 
-The facts below come from a read-only live probe on 2026-12-09. The probe's report is `docs/cloud-probe-2026-12-09.md`. The sanitised response fixtures (60 files) are in `testdata/cloud/`. Accountids, emails, names, summaries, accounts, customers and projects in them are replaced by placeholders. Tests load or inline the fixtures they need, the same way the Tempo Server fixtures were made.
+The facts below come from a read-only live probe on 2026-12-09. The probe's report is `docs/cloud-probe-2026-12-09.md`. The sanitised response fixtures (62 files) are in `testdata/cloud/`. Accountids, emails, names, summaries, accounts, customers and projects in them are replaced by placeholders. Tests load or inline the fixtures they need, the same way the Tempo Server fixtures were made.
 
 ## What the probe established
 

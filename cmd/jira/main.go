@@ -18,7 +18,7 @@ const usage = `jira - Jira Cloud and Tempo Cloud CLI
 Usage: jira <command> [flags]
 
 Commands:
-  login [--url SITE] [--email E] [--token T | --token-stdin] [--tempo-token T | --tempo-token-stdin]   verify and save the Jira login and/or the Tempo token (macOS: tokens in the keychain)
+  login [--url SITE] [--email E] [--token T | --token-stdin] [--tempo-token T | --tempo-token-stdin]   verify and save the Jira login and/or the Tempo token (one -stdin flag per run; macOS: tokens in the keychain)
   check [--project KEY] [--url SITE] [--email E] [--token-stdin | --tempo-token-stdin]   verify the credentials, show the route and list what they allow
   me                            show the current user
   serverinfo                    show server information
@@ -38,13 +38,13 @@ Commands:
   tempo day [--from D] [--to D] [--user U]   (per day: required, logged, remaining hours)
   tempo period [--user U] [--date D]   (approval period containing D, default today; status OPEN, IN_REVIEW or APPROVED)
   tempo accounts KEY [--user U]   (accounts allowed for an issue; DEFAULT = the issue's Account field, LAST = last used in the past 365 days)
-  tempo log --issue KEY --date D --hours H|fill [--comment C] [--account A] [--start HH:MM] [--billable H] [--force] [--apply]
+  tempo log --issue KEY --date D --hours H|fill [--comment C] [--account A] [--start HH:MM] [--billable H] [--force] [--apply]   (dry run unless --apply)
   tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
-  tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (dry run unless --apply)
+  tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (at least one of --hours, --comment, --account; dry run unless --apply)
   tempo delete ID [--force] [--apply]   (dry run unless --apply)
 
-USER is me, an accountId, an email or (part of) a display name; an ambiguous name is an error that lists the candidates.
-All commands accept --json (pruned; not for check), --raw (JSON without pruning), --insecure and --ca-file.
+USER is me, an accountId, an email or a display name; reads accept a single partial name, writes (issue create --assignee, issue assign --user) need it exact; ambiguous is an error listing the candidates.
+All commands accept --json (pruned; check's is never pruned), --raw (JSON without pruning), --insecure and --ca-file.
 Run 'jira <command> -h' for its flags (e.g. jira issue list -h).
 Environment: JIRA_URL JIRA_EMAIL JIRA_TOKEN JIRA_API_URL TEMPO_TOKEN TEMPO_URL JIRA_INSECURE JIRA_CA_FILE JIRA_CONFIG
 `
@@ -164,11 +164,18 @@ func main() {
 // and help, 2 for usage and flag errors, 1 for everything else.
 func exitCode(err error, w io.Writer) int {
 	var fe flagError
+	var gh groupHelp
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 		return 0
 	case errors.Is(err, errNoCommand):
 		fmt.Fprint(w, usage) // bare `jira` is a request for help
+		return 2
+	case errors.As(err, &gh):
+		fmt.Fprint(w, groupUsage(gh.group))
+		if gh.asked {
+			return 0
+		}
 		return 2
 	case errors.As(err, new(usageError)):
 		fmt.Fprintf(w, "error: %v\nrun 'jira help' for usage\n", err)
@@ -183,6 +190,42 @@ func exitCode(err error, w io.Writer) int {
 }
 
 var errNoCommand = usageError("missing command")
+
+// groupHelp asks exitCode to list a command group's subcommands: for -h
+// (asked, exit 0) or for no subcommand at all (exit 2, like a bare jira).
+type groupHelp struct {
+	group string
+	asked bool
+}
+
+func (g groupHelp) Error() string { return g.group + ": missing subcommand" }
+
+// checkGroup returns a groupHelp when args holds no subcommand or a request
+// for help in its place, and nil when a subcommand is there to dispatch.
+func checkGroup(group string, args []string) error {
+	if len(args) == 0 {
+		return groupHelp{group: group}
+	}
+	switch args[0] {
+	case "-h", "-help", "--help", "help":
+		return groupHelp{group: group, asked: true}
+	}
+	return nil
+}
+
+// groupUsage is the help of a command group: its lines of usage, so the two
+// can't drift apart.
+func groupUsage(group string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Usage: jira %s <subcommand> [flags]\n\nSubcommands:\n", group)
+	for _, l := range strings.Split(usage, "\n") {
+		if strings.HasPrefix(l, "  "+group+" ") {
+			b.WriteString(l + "\n")
+		}
+	}
+	fmt.Fprintf(&b, "\nRun 'jira %s <subcommand> -h' for its flags.\n", group)
+	return b.String()
+}
 
 func run(args []string) error {
 	if len(args) == 0 {

@@ -33,7 +33,7 @@ func tempoLog(args []string) error {
 	fs.StringVar(&start, "start", "", "start time HH:MM (default 09:00)")
 	fs.StringVar(&billArg, "billable", "", "billable hours; 0 is non-billable (default: not sent, and Tempo sets it to the hours)")
 	fs.StringVar(&planFile, "plan", "", "plan file (JSON), or - for stdin")
-	fs.BoolVar(&force, "force", false, "allow non-working days and approved/submitted periods")
+	fs.BoolVar(&force, "force", false, "allow non-working days and, when applying, approved/submitted periods")
 	fs.BoolVar(&apply, "apply", false, "write the worklogs (default: dry run)")
 	pos, err := parse(fs, args)
 	if err != nil {

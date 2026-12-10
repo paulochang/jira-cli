@@ -1,7 +1,7 @@
 # Cloud probe report (2026-12-09, read-only)
 
 Auth: scoped token works only via gateway `https://api.atlassian.com/ex/jira/<cloudId>` (cloudId from `<site>/_edge/tenant_info`), basic `email:token` or Bearer. Site URL gives 401. Tempo: `Authorization: Bearer <TEMPO_TOKEN>` on `https://api.tempo.io/4` (responses' `self` links use the EU host `api.eu.tempo.io`, so the global host redirects/serves EU data fine; do not follow `self`/`next` blindly, reuse own base).
-Fixtures: fixtures/<name>.json (sanitised). Names match raw/ file names.
+Fixtures: testdata/cloud/<name>.json (sanitised).
 
 ## Jira (gateway, /rest/api/2)
 | Endpoint | Status | Facts |

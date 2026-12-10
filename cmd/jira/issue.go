@@ -24,8 +24,8 @@ func splitFields(s string) []string {
 }
 
 func cmdIssue(args []string) error {
-	if len(args) == 0 {
-		return usageError("issue: missing subcommand")
+	if err := checkGroup("issue", args); err != nil {
+		return err
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -250,7 +250,7 @@ func issueCreate(args []string) error {
 	fs.StringVar(&p.Type, "type", "", "issue type name")
 	fs.StringVar(&p.Summary, "summary", "", "summary")
 	fs.StringVar(&p.Description, "description", "", "description (wiki markup)")
-	fs.StringVar(&p.Assignee, "assignee", "", "assignee: me, accountId, email or name")
+	fs.StringVar(&p.Assignee, "assignee", "", "assignee: me, accountId, email or name; -1 = the project's automatic assignee")
 	fs.Var(&labels, "label", "label (repeatable)")
 	var extra multi
 	fs.Var(&extra, "field", "extra field as ID=VALUE, repeatable; VALUE may be JSON, e.g. customfield_10010='{\"value\":\"X\"}'")

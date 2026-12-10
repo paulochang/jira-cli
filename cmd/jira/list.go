@@ -59,7 +59,10 @@ func limitFlag(fs *flag.FlagSet, limit *int) func() error {
 }
 
 func subcommand(group string, args []string) ([]string, error) {
-	if len(args) == 0 || args[0] != "list" {
+	if err := checkGroup(group, args); err != nil {
+		return nil, err
+	}
+	if args[0] != "list" {
 		return nil, usageError(group + ": expected subcommand 'list'")
 	}
 	return args[1:], nil
@@ -119,7 +122,7 @@ func cmdSprint(args []string) error {
 	var limit int
 	return list("sprint list", rest, func(fs *flag.FlagSet) func() error {
 		fs.IntVar(&board, "board", 0, "board ID")
-		fs.StringVar(&state, "state", "", "active, future or closed")
+		fs.StringVar(&state, "state", "", "active, future or closed (default: all)")
 		checkLimit := limitFlag(fs, &limit)
 		return func() error {
 			if board == 0 {

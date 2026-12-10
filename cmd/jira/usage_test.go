@@ -114,3 +114,41 @@ func TestIssueAssignUserAndUnassignConflict(t *testing.T) {
 		t.Fatalf("sent %d requests, want none", len(calls))
 	}
 }
+
+func TestGroupHelpListsSubcommands(t *testing.T) {
+	cases := []struct {
+		args []string
+		code int
+		want []string
+	}{
+		{[]string{"issue", "-h"}, 0, []string{"  issue list ", "  issue attach ", "jira issue <subcommand> -h"}},
+		{[]string{"issue", "--help"}, 0, []string{"  issue view "}},
+		{[]string{"issue"}, 2, []string{"  issue create "}},
+		{[]string{"tempo", "help"}, 0, []string{"  tempo list ", "  tempo delete "}},
+		{[]string{"tempo"}, 2, []string{"  tempo log "}},
+		{[]string{"project", "-h"}, 0, []string{"  project list "}},
+		{[]string{"board", "-h"}, 0, []string{"  board list "}},
+		{[]string{"sprint"}, 2, []string{"  sprint list "}},
+	}
+	for _, tc := range cases {
+		code, out := runErrors(t, tc.args...)
+		if code != tc.code || strings.Contains(out, "error:") {
+			t.Errorf("%v: code=%d out=%q", tc.args, code, out)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%v: output lacks %q: %q", tc.args, w, out)
+			}
+		}
+		if strings.Contains(out, "  me ") || strings.Contains(out, "Environment:") {
+			t.Errorf("%v: output has other groups' lines: %q", tc.args, out)
+		}
+	}
+	// A subcommand's own -h still prints its flags.
+	if code, out := runErrors(t, "tempo", "log", "-h"); code != 0 || !strings.Contains(out, "-apply") {
+		t.Errorf("tempo log -h: code=%d out=%q", code, out)
+	}
+	if code, out := runErrors(t, "issue", "nope"); code != 2 || !strings.Contains(out, "unknown issue subcommand nope") {
+		t.Errorf("issue nope: code=%d out=%q", code, out)
+	}
+}
