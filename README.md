@@ -26,6 +26,14 @@ Show only the fields you care about:
 jira issue view ACM-1234 --fields summary,status,fixVersions
 ```
 
+List an issue's attachments, then download some or all of them (the download plans and checks everything first, and `--dry-run` shows the plan):
+
+```
+jira issue attachments ACM-1234 --name '*.csv'
+jira attachment download --issue ACM-1234 --name '*.csv' --dir ./files
+jira attachment download 90001 90002
+```
+
 Find a board and list its active sprints:
 
 ```

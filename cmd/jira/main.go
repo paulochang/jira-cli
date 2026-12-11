@@ -31,6 +31,9 @@ Commands:
   issue transition KEY [--to NAME_OR_ID]   (lists transitions without --to)
   issue assign KEY --user USER | --unassign
   issue attach KEY FILE
+  issue attachments KEY [--name GLOB]... [--type T]... [--limit N]   (files attached to an issue, newest first; the same filters as attachment download)
+  attachment download ID... [--dir DIR | -o|--output FILE|DIR|-] [--force] [--dry-run]   (-o: one ID only; - writes to stdout; --dry-run prints the plan and downloads nothing)
+  attachment download --issue KEY [--name GLOB]... [--type T]... [--dir DIR] [--force] [--dry-run]   (every attachment of the issue, or the filtered ones; plans and checks everything before any download)
   project list [--lead] [--limit N]
   board list [--name S] [--project KEY] [--limit N]
   sprint list --board ID [--state active|future|closed] [--limit N]
@@ -265,6 +268,8 @@ func run(args []string) error {
 		return cmdTempo(rest)
 	case "api":
 		return cmdAPI(rest)
+	case "attachment":
+		return cmdAttachment(rest)
 	}
 	return usageError("unknown command " + cmd)
 }

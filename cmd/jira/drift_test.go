@@ -30,6 +30,7 @@ var (
 	helpFlagRe  = regexp.MustCompile(`(?m)^  -([A-Za-z][\w-]*)`)
 	commonFlags = []string{"json", "raw", "insecure", "ca-file"} // newFlags adds these to every command
 	helpAliases = []string{"help", "-h", "--help", "--version"}
+	shortFlags  = map[string]string{"o": "output"} // short flag -> the long flag it aliases
 )
 
 // helped is the outcome of running one help request.
@@ -90,7 +91,7 @@ func loadInventory(t *testing.T) *inventory {
 			in.tops = append(in.tops, c)
 		}
 	}
-	subs := map[string][]string{"issue": funcStrings(files, "cmdIssue", true), "tempo": funcStrings(files, "cmdTempo", true), "api": funcStrings(files, "cmdAPI", true)}
+	subs := map[string][]string{"issue": funcStrings(files, "cmdIssue", true), "tempo": funcStrings(files, "cmdTempo", true), "api": funcStrings(files, "cmdAPI", true), "attachment": funcStrings(files, "cmdAttachment", true)}
 	for _, g := range []string{"project", "board", "sprint"} {
 		subs[g] = funcStrings(files, "subcommand", false)
 	}
@@ -249,6 +250,9 @@ func TestUsageFlagsMatchLeafHelp(t *testing.T) {
 			}
 		}
 		for _, f := range in.leafFlags[p] {
+			if long, ok := shortFlags[f]; ok { // a short alias, documented as -o|--output
+				f = long
+			}
 			if !slices.Contains(commonFlags, f) && !slices.Contains(in.usageFlag[p], "--"+f) {
 				t.Errorf("`jira %s` registers --%s, which no main.go usage line for it mentions", p, f)
 			}

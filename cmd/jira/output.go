@@ -38,6 +38,8 @@ func shapeNoise(parent string, m map[string]any) []string {
 		}
 	case parent != "" && isUser(m) && !isIssue(m): // user pickers, watchers, ...
 		return userNoise
+	case parent == "attachment": // URLs an agent might be tempted to fetch; use attachment download
+		return []string{"content", "thumbnail"}
 	case parent == "status":
 		return []string{"id", "description"}
 	case parent == "issuetype":
@@ -381,6 +383,9 @@ func flatEntry(m map[string]any) (string, bool) {
 		return strings.TrimSpace(str(m, "type", dir) + " " + flatIssue(im)), true
 	case m["filename"] != nil: // attachment
 		s := str(m, "filename")
+		if id := str(m, "id"); id != "" {
+			s = id + " " + s
+		}
 		if n, ok := m["size"].(float64); ok {
 			s += " (" + humanSize(n) + ")"
 		}

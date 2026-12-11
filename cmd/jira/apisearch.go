@@ -26,6 +26,8 @@ var wrappers = map[string]string{
 	"PUT /rest/api/2/issue/{issueIdOrKey}/assignee":                "issue assign",
 	"POST /rest/api/2/issue/{issueIdOrKey}/attachments":            "issue attach",
 	"GET /rest/api/2/issue/createmeta/{projectIdOrKey}/issuetypes": "issue fields",
+	"GET /rest/api/2/attachment/{id}":                              "attachment download",
+	"GET /rest/api/2/attachment/content/{id}":                      "attachment download",
 	"GET /rest/api/2/project/search":                               "project list",
 	"GET /rest/agile/1.0/board":                                    "board list",
 	"GET /rest/agile/1.0/board/{boardId}/sprint":                   "sprint list",
