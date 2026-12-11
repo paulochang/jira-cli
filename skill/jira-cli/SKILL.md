@@ -50,6 +50,13 @@ Users are shown as their displayName, and every flag that takes a user (`issue c
 
 Useful JQL: "my open work" is `assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC`. That includes HR/ADM items such as equipment and certifications; add `AND project = ACM` for engineering work. "Open" is ambiguous in Jira, so state which interpretation you used.
 
+## Two layers, attachments and the token budget
+
+- **Two layers.** Use a wrapped command when one exists (`issue`, `attachment`, `tempo`, ...). Otherwise go through the generic layer: `jira api search WORDS`, then `jira api describe METHOD PATH`, then `jira api get PATH`. Never pipe `--raw` through `jq` on a wrapped command to get what `api get` returns directly, and never read or print the token.
+- **Attachments.** List with `jira issue attachments KEY` (add `--name`/`--type`), then fetch with `jira attachment download --issue KEY` and the same filters, or by IDs. Add `--dry-run` to see the plan first. Never fetch the `content` URLs yourself.
+- **Reads vs writes.** `api get`, `api search`, `api describe`, `issue attachments` and `attachment download` are reads, safe to run freely. `api post`, `api put` and `api delete` are writes under "ask first": show the `--dry-run` first.
+- **Token budget.** Lists are capped by default. A `more:` line on stderr means there is more. Narrow first (`--fields`, `--field`, `--since`, `?fields=`), and raise `--limit` or `--max-bytes` only when narrowing is not enough.
+
 ## Write commands: ask first
 
 These change the shared Jira instance. Run them only when the user explicitly asked for that specific action, and confirm key and value first if there's any doubt:
@@ -86,7 +93,7 @@ What the dry run catches:
 - Descriptions and comments are plain wiki markup strings (REST v2), not ADF. Mentions are written `[~accountid:ID]` in the markup (`--raw`); other output shows them as `@Display Name`, and an id that can't be resolved stays as `[~accountid:ID]`.
 - Auth is Basic `email:token` for Jira and a Bearer Tempo token for Tempo; the two never cross hosts.
 - Tempo's account on a worklog is the ACCOUNT-type work attribute, found at run time.
-- API errors print as `error: jira: HTTP <code>: <messages>` (`tempo:` for Tempo calls; exit 1); a 401 adds `unauthorized (check token/credentials)`, and a 401 or 403 ends with where the credential came from, e.g. `(token from JIRA_TOKEN in the environment, which overrides the keychain login saved by jira login)`, and `scope does not match` is explained above. A 200 that isn't JSON (proxy, wrong URL) reports `HTTP 200 but response is not JSON`.
+- API errors print as `error: jira: HTTP <code>: <messages>` (`tempo:` for Tempo calls; exit 1); a 401 adds `unauthorized (check token/credentials)`, and a 401 or 403 ends with where the credential came from, e.g. `(token from JIRA_TOKEN in the environment, which overrides the keychain login saved by jira login)`, and `scope does not match` is explained above. When the source names `JIRA_TOKEN` (or `TEMPO_TOKEN`) from the environment, rerun the command without the injected variables so the saved login is used, and do not touch the token. A 200 that isn't JSON (proxy, wrong URL) reports `HTTP 200 but response is not JSON`.
 - Usage and flag errors print two lines, `error: <msg>` plus `run 'jira help' for usage` or `run 'jira <cmd> -h' for flags` (exit 2). Commands without arguments (`me`, `serverinfo`, `login`, `version`, `check`) reject extra positionals.
 
 ## Known gaps
