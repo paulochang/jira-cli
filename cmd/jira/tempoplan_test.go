@@ -28,7 +28,7 @@ func fillEnt(date, issue, comment string) planEntry {
 const day = "2026-10-20"
 
 func in(existing ...client.Worklog) dayInput {
-	return dayInput{Date: day, Cap: 8 * h1, Existing: existing}
+	return dayInput{Date: day, Required: 8 * h1, Existing: existing}
 }
 
 func TestPlanDay(t *testing.T) {
@@ -50,10 +50,31 @@ func TestPlanDay(t *testing.T) {
 			logged:    6 * h1,
 		},
 		{
-			name:    "cap exceeded across issues",
-			in:      in(wl(1, day, "ACM-9", "x", 6*h1)),
-			entries: []planEntry{ent(day, "ACM-1", 2*h1+1800, "a")},
-			wantErr: "exceeds",
+			name:      "over required is a warning",
+			in:        in(wl(1, day, "ACM-9", "x", 6*h1)),
+			entries:   []planEntry{ent(day, "ACM-1", 2*h1+1800, "a")},
+			wantHours: []int{2*h1 + 1800},
+			wantWarn:  "over the 8h required",
+			logged:    6 * h1,
+		},
+		{
+			name:    "explicit entry over a full day leaves fill nothing",
+			in:      in(wl(1, day, "ACM-9", "x", 8*h1)),
+			entries: []planEntry{ent(day, "ACM-1", h1, "a"), fillEnt(day, "ACM-2", "f")},
+			wantErr: "day already full",
+		},
+		{
+			name:      "non-working day with explicit hours warns",
+			in:        dayInput{Date: day, Required: 0, DayType: "NON_WORKING_DAY"},
+			entries:   []planEntry{ent(day, "ACM-1", h1, "a")},
+			wantHours: []int{h1},
+			wantWarn:  day + ": non-working day (NON_WORKING_DAY), no hours are required",
+		},
+		{
+			name:    "fill on a non-working day is an error",
+			in:      dayInput{Date: day, Required: 0, DayType: "NON_WORKING_DAY"},
+			entries: []planEntry{fillEnt(day, "ACM-1", "f")},
+			wantErr: "no required hours (NON_WORKING_DAY), give explicit hours instead of fill",
 		},
 		{
 			name:      "existing on another date is not counted",
@@ -158,21 +179,21 @@ func TestPlanDay(t *testing.T) {
 		},
 		{
 			name:      "today warning",
-			in:        dayInput{Date: day, Cap: 8 * h1, Today: day},
+			in:        dayInput{Date: day, Required: 8 * h1, Today: day},
 			entries:   []planEntry{ent(day, "ACM-1", h1, "a")},
 			wantHours: []int{h1},
 			wantWarn:  "today or in the future",
 		},
 		{
 			name:      "backfill warning",
-			in:        dayInput{Date: day, Cap: 8 * h1, LastBooked: "2026-10-21"},
+			in:        dayInput{Date: day, Required: 8 * h1, LastBooked: "2026-10-21"},
 			entries:   []planEntry{ent(day, "ACM-1", h1, "a")},
 			wantHours: []int{h1},
 			wantWarn:  "backfill",
 		},
 		{
 			name: "account not allowed warns",
-			in:   dayInput{Date: day, Cap: 8 * h1, Allowed: map[string][]string{"ACM-1": {"A1"}}},
+			in:   dayInput{Date: day, Required: 8 * h1, Allowed: map[string][]string{"ACM-1": {"A1"}}},
 			entries: []planEntry{{Date: day, Issue: "ACM-1", Hours: hours{Seconds: h1},
 				Comment: "a", Account: "B2"}},
 			wantHours: []int{h1},
@@ -180,7 +201,7 @@ func TestPlanDay(t *testing.T) {
 		},
 		{
 			name: "account not warned when issue not in Allowed",
-			in:   dayInput{Date: day, Cap: 8 * h1, Allowed: map[string][]string{"ACM-9": {"A1"}}},
+			in:   dayInput{Date: day, Required: 8 * h1, Allowed: map[string][]string{"ACM-9": {"A1"}}},
 			entries: []planEntry{{Date: day, Issue: "ACM-1", Hours: hours{Seconds: h1},
 				Comment: "a", Account: "B2"}},
 			wantHours: []int{h1},
@@ -233,52 +254,36 @@ func TestFillResolvedValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Resolved) != 1 || res.Resolved[0].Hours != (hours{Seconds: 6 * h1}) || res.New != 6*h1 || res.Cap != 8*h1 {
+	if len(res.Resolved) != 1 || res.Resolved[0].Hours != (hours{Seconds: 6 * h1}) || res.New != 6*h1 || res.Required != 8*h1 {
 		t.Errorf("got %+v", res)
 	}
 }
 
-func TestCutDay(t *testing.T) {
+func TestRequiredOn(t *testing.T) {
 	sched := []client.ScheduleDay{
-		{Date: "2026-10-15", Type: "WORKING_DAY", RequiredSeconds: 8 * h1},
 		{Date: "2026-10-16", Type: "WORKING_DAY", RequiredSeconds: 7 * h1},
 		{Date: "2026-10-17", Type: "NON_WORKING_DAY"},
-		{Date: "2026-10-18", Type: "NON_WORKING_DAY"},
 		{Date: "2026-10-19", Type: "HOLIDAY", Holiday: "X"},
-		{Date: "2026-10-20", Type: "WORKING_DAY", RequiredSeconds: 6 * h1},
-		{Date: "2026-10-25", Type: "NON_WORKING_DAY"},
 	}
 	tests := []struct {
-		name    string
-		date    string
-		force   bool
-		want    int
-		wantErr string
+		name     string
+		date     string
+		want     int
+		wantType string
+		missing  bool
 	}{
-		{"working day", "2026-10-16", false, 7 * h1, ""},
-		{"non-working without force", "2026-10-17", false, 0, "non-working day (NON_WORKING_DAY), pass --force"},
-		{"force nearest is earlier day", "2026-10-17", true, 7 * h1, ""},
-		{"force nearest is later day", "2026-10-19", true, 6 * h1, ""},
-		{"force tie takes the earlier", "2026-10-18", true, 7 * h1, ""}, // 16th and 20th... 16 is 2 away, 20 is 2 away
-		{"missing date", "2026-11-01", false, 0, "no schedule for 2026-11-01"},
-		{"force with working day uses own cap", "2026-10-20", true, 6 * h1, ""},
+		{"working day", "2026-10-16", 7 * h1, "WORKING_DAY", false},
+		{"non-working day", "2026-10-17", 0, "NON_WORKING_DAY", false},
+		{"holiday names the holiday", "2026-10-19", 0, "X", false},
+		{"missing date is not an error", "2026-11-01", 0, "", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := cutDay(sched, tc.date, tc.force)
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("err = %v, want %q", err, tc.wantErr)
-				}
-				return
-			}
-			if err != nil || got != tc.want {
-				t.Errorf("got %d, %v; want %d", got, err, tc.want)
+			got, typ, missing := requiredOn(sched, tc.date)
+			if missing != tc.missing || got != tc.want || typ != tc.wantType {
+				t.Errorf("got %d, %q, %v; want %d, %q, %v", got, typ, missing, tc.want, tc.wantType, tc.missing)
 			}
 		})
-	}
-	if _, err := cutDay([]client.ScheduleDay{{Date: "2026-10-17", Type: "X"}}, "2026-10-17", true); err == nil {
-		t.Error("force with no working day should error")
 	}
 }
 
@@ -416,18 +421,30 @@ func TestPlanAll(t *testing.T) {
 		t.Errorf("resolved = %+v", r)
 	}
 
-	// One bad day (over cap) and one missing from the schedule: errors collected.
+	// One bad day (fill on a full day) and one missing from the schedule: errors collected.
 	bad := []planEntry{
-		ent("2026-10-20", "ACM-1", 9*h1, "c"),
+		ent("2026-10-19", "ACM-1", 5*h1, "c"),
+		fillEnt("2026-10-19", "ACM-2", "f"),
 		ent("2026-10-22", "ACM-1", h1, "c"),
 		ent("2026-10-21", "ACM-1", h1, "c"),
 	}
 	res, err = planAll(bad, ctx)
-	if err != nil || len(res.Errors) != 2 {
+	if err != nil || len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "day already full") {
 		t.Fatalf("errors = %v, %v", res.Errors, err)
 	}
-	if !strings.Contains(res.Errors[1], "no schedule for 2026-10-22") {
-		t.Errorf("errors = %v", res.Errors)
+	// a date missing from the schedule warns for explicit hours and is an error for fill
+	found := false
+	for _, d := range res.Days {
+		for _, w := range d.Warnings {
+			found = found || w == "2026-10-22: no schedule in Tempo"
+		}
+	}
+	if !found {
+		t.Errorf("no 'no schedule' warning in %+v", res.Days)
+	}
+	res, err = planAll([]planEntry{fillEnt("2026-10-22", "ACM-1", "f")}, ctx)
+	if err != nil || len(res.Errors) != 1 || res.Errors[0] != "2026-10-22: no schedule in Tempo, give explicit hours instead of fill" {
+		t.Errorf("fill errors = %v, %v", res.Errors, err)
 	}
 	if _, err := planAll(nil, ctx); err == nil {
 		t.Error("empty plan should error")

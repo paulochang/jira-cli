@@ -37,7 +37,7 @@ Commands:
   tempo list [--from D] [--to D] [--user U] [--issue KEY]...   (Tempo worklogs; default: this week)
   tempo day [--from D] [--to D] [--user U]   (per day: required, logged, remaining hours)
   tempo period [--user U] [--date D]   (approval period containing D, default today; status OPEN, IN_REVIEW or APPROVED)
-  tempo accounts KEY [--user U]   (accounts allowed for an issue; DEFAULT = the issue's Account field, LAST = last used in the past 365 days)
+  tempo accounts KEY [--user U] [--all]   (accounts allowed for an issue, --all adds the non-OPEN ones; DEFAULT = the issue's Account field, LAST = last used in the past 365 days)
   tempo log --issue KEY --date D --hours H|fill [--comment C] [--account A] [--start HH:MM] [--billable H] [--force] [--apply]   (dry run unless --apply)
   tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
   tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (at least one of --hours, --comment, --account; dry run unless --apply)

@@ -27,7 +27,7 @@ type planEntry struct {
 	Billable *float64 `json:"billable,omitempty"`
 
 	issueID int64  // numeric issue id, when known; duplicates are matched on it first
-	src     string // where Account came from (flag, last-used, issue default); not part of the JSON
+	src     string // where Account came from (flag, last-used, issue default, none); not part of the JSON
 }
 
 // hours is a duration in whole seconds, or the placeholder "fill".
@@ -100,57 +100,28 @@ func normComment(issue, s string) string {
 	return s
 }
 
-// cutDay returns the capacity in seconds for date. A date missing from the
-// schedule is an error. A non-working day needs force, and then borrows the
-// required seconds of the nearest working day in sched (the earlier on a tie).
-func cutDay(sched []client.ScheduleDay, date string, force bool) (int, error) {
-	var day *client.ScheduleDay
-	for i := range sched {
-		if sched[i].Date == date {
-			day = &sched[i]
-			break
+// requiredOn returns the required seconds for date and its day type (the
+// holiday name when there is one). A non-working day returns 0 seconds. A date
+// missing from the schedule also returns 0 seconds, with missing set.
+func requiredOn(sched []client.ScheduleDay, date string) (secs int, dayType string, missing bool) {
+	for _, day := range sched {
+		if day.Date == date {
+			t := day.Type
+			if day.Holiday != "" {
+				t = day.Holiday
+			}
+			return day.RequiredSeconds, t, false
 		}
 	}
-	if day == nil {
-		return 0, fmt.Errorf("no schedule for %s", date)
-	}
-	if day.RequiredSeconds > 0 {
-		return day.RequiredSeconds, nil
-	}
-	if !force {
-		return 0, fmt.Errorf("%s is a non-working day (%s), pass --force", date, day.Type)
-	}
-	t, err := time.Parse("2006-01-02", date)
-	if err != nil {
-		return 0, fmt.Errorf("bad date %q: %v", date, err)
-	}
-	best, bestDist, bestDate := 0, time.Duration(-1), ""
-	for _, s := range sched {
-		if s.RequiredSeconds <= 0 {
-			continue
-		}
-		st, err := time.Parse("2006-01-02", s.Date)
-		if err != nil {
-			continue
-		}
-		d := st.Sub(t)
-		if d < 0 {
-			d = -d
-		}
-		if bestDist < 0 || d < bestDist || (d == bestDist && s.Date < bestDate) {
-			best, bestDist, bestDate = s.RequiredSeconds, d, s.Date
-		}
-	}
-	if bestDist < 0 {
-		return 0, fmt.Errorf("no working day in the schedule near %s", date)
-	}
-	return best, nil
+	return 0, "", true
 }
 
 // dayInput is what planDay needs about one day.
 type dayInput struct {
 	Date       string
-	Cap        int
+	Required   int
+	DayType    string              // schedule day type or holiday, for messages
+	NoSchedule bool                // the date is missing from the schedule
 	Existing   []client.Worklog    // existing worklogs; only those started on Date count
 	Today      string              // YYYY-MM-DD; empty disables the check
 	LastBooked string              // YYYY-MM-DD; empty disables the check
@@ -172,15 +143,15 @@ type dayResult struct {
 	Warnings []string
 	Logged   int // seconds already logged that day, all issues
 	New      int // seconds of Resolved
-	Cap      int
+	Required int
 }
 
 const fillSkipNote = "fill skipped: an entry with the same issue and comment exists"
 
-// planDay applies the guards to the entries of one day: duplicates, cap,
-// fill, then warnings.
+// planDay applies the guards to the entries of one day: duplicates, required
+// hours, fill, then warnings.
 func planDay(in dayInput, entries []planEntry) (dayResult, error) {
-	res := dayResult{Date: in.Date, Cap: in.Cap}
+	res := dayResult{Date: in.Date, Required: in.Required}
 	var existing []client.Worklog
 	for _, w := range in.Existing {
 		if w.StartDate == in.Date {
@@ -243,22 +214,34 @@ func planDay(in dayInput, entries []planEntry) (dayResult, error) {
 		res.Skipped = append(res.Skipped, skip{Entry: e, ID: hit.ID, Note: note})
 	}
 
-	// 2. Day cap.
-	sum := res.Logged
+	// 2. Over the required hours is a warning, never an error.
+	sum, explicit := res.Logged, 0
 	for _, e := range live {
 		if !e.Hours.Fill {
 			sum += e.Hours.Seconds
+			explicit += e.Hours.Seconds
 		}
 	}
-	if sum > in.Cap {
-		return res, fmt.Errorf("%s: %s logged plus %s new exceeds the %s day cap",
-			in.Date, fmtHM(res.Logged), fmtHM(sum-res.Logged), fmtHM(in.Cap))
+	if in.Required > 0 && sum > in.Required {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %s logged plus %s new is over the %s required",
+			in.Date, fmtHM(res.Logged), fmtHM(explicit), fmtHM(in.Required)))
+	}
+	if in.NoSchedule && explicit > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s: no schedule in Tempo", in.Date))
+	} else if in.Required == 0 && explicit > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s: non-working day (%s), no hours are required", in.Date, orDefault(in.DayType, "no type")))
 	}
 
 	// 3. Resolve fill.
 	for _, e := range live {
 		if e.Hours.Fill {
-			rest := in.Cap - sum
+			if in.NoSchedule {
+				return res, fmt.Errorf("%s: no schedule in Tempo, give explicit hours instead of fill", in.Date)
+			}
+			if in.Required == 0 {
+				return res, fmt.Errorf("%s: no required hours (%s), give explicit hours instead of fill", in.Date, orDefault(in.DayType, "no type"))
+			}
+			rest := in.Required - sum
 			if rest <= 0 {
 				return res, fmt.Errorf("%s: day already full", in.Date)
 			}
@@ -319,7 +302,6 @@ type planCtx struct {
 	Today      string
 	LastBooked string
 	Allowed    map[string][]string
-	Force      bool
 }
 
 // planResult is the outcome of a whole plan. If Errors is not empty, nothing
@@ -359,13 +341,9 @@ func planAll(entries []planEntry, ctx planCtx) (planResult, error) {
 			res.Errors = append(res.Errors, fmt.Sprintf("bad date %q (want YYYY-MM-DD)", date))
 			continue
 		}
-		cp, err := cutDay(ctx.Schedule, date, ctx.Force)
-		if err != nil {
-			res.Errors = append(res.Errors, err.Error())
-			continue
-		}
+		req, dt, noSched := requiredOn(ctx.Schedule, date)
 		day, err := planDay(dayInput{
-			Date: date, Cap: cp, Existing: ctx.Existing,
+			Date: date, Required: req, DayType: dt, NoSchedule: noSched, Existing: ctx.Existing,
 			Today: ctx.Today, LastBooked: ctx.LastBooked, Allowed: ctx.Allowed,
 		}, byDate[date])
 		res.Days = append(res.Days, day)

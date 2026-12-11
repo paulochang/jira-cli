@@ -204,21 +204,20 @@ func TestTempoLogRoundTrip(t *testing.T) {
 	}
 }
 
-func TestTempoLogOverCapWritesNothing(t *testing.T) {
+func TestTempoLogOverRequiredWarns(t *testing.T) {
 	f := newLogCloud(t)
 	f.writes = true
 	errb := captureStderr(t)
 	plan := `[{"date":"2026-10-20","issue":"ACM-1","hours":9,"comment":"a"},
 	          {"date":"2026-10-21","issue":"ACM-1","hours":2,"comment":"b"}]`
-	out, err := f.run("tempo", "log", "--plan", writePlan(t, plan), "--apply")
-	if err == nil || exitCode(err, &bytes.Buffer{}) != 1 {
-		t.Fatalf("err %v", err)
+	if _, err := f.run("tempo", "log", "--plan", writePlan(t, plan), "--apply"); err != nil {
+		t.Fatal(err)
 	}
-	if len(f.creating()) != 0 {
-		t.Error("something was written")
+	if len(f.creating()) != 2 {
+		t.Errorf("creates %d, want 2", len(f.creating()))
 	}
-	if !strings.Contains(errb.String(), "error: 2026-10-20: 0h logged plus 9h new exceeds the 8h day cap") || !strings.Contains(out, "2026-10-21") {
-		t.Errorf("stderr %q stdout %q", errb.String(), out)
+	if !strings.Contains(errb.String(), "2026-10-20: 0h logged plus 9h new is over the 8h required") {
+		t.Errorf("stderr %q", errb.String())
 	}
 }
 
@@ -254,7 +253,8 @@ func TestTempoLogAccountOrder(t *testing.T) {
 	is.acct = ""
 	f.issues["HR-9"] = is
 	out, err = run("HR-9")
-	if err == nil || !strings.Contains(out, `"errors":["no account for HR-9, pass --account"]`) {
+	if err != nil || acct(out) != "" || !strings.Contains(out, `"source":"none"`) ||
+		!strings.Contains(out, `"warnings":["HR-9: no account, sent without one; Tempo may reject it at --apply"]`) {
 		t.Errorf("none: %v %s", err, out)
 	}
 	// an account that isn't offered for the issue is a warning, not an error
@@ -415,14 +415,22 @@ func TestTempoLogNonWorkingDayAndHoliday(t *testing.T) {
 		f := newLogCloud(t)
 		f.schedule = append(f.schedule, fakeDay("2026-10-28", typ, 0, "X"))
 		f.writes = true
+		errb := captureStderr(t)
 		args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-28", "--hours", "1", "--comment", "c", "--apply"}
-		_, err := f.run(args...)
-		if err == nil || len(f.creating()) != 0 {
+		if _, err := f.run(args...); err != nil || len(f.creating()) != 1 {
 			t.Errorf("%s: err %v creates %d", typ, err, len(f.creating()))
 		}
-		// --force borrows the nearest working day's hours (the 27th: 8h)
-		if _, err = f.run(append(args, "--force")...); err != nil || len(f.creating()) != 1 {
-			t.Errorf("%s --force: err %v creates %d", typ, err, len(f.creating()))
+		if !strings.Contains(errb.String(), "2026-10-28: non-working day (") || !strings.Contains(errb.String(), "), no hours are required") {
+			t.Errorf("%s: stderr %q", typ, errb.String())
+		}
+		// fill has no required hours to take: an error, and nothing is written
+		_, err := f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-28", "--hours", "fill", "--comment", "d", "--apply")
+		if err == nil || !strings.Contains(errb.String(), "no required hours") {
+			t.Errorf("%s fill: err %v stderr %q", typ, err, errb.String())
+		}
+		// the fake's request log is reset on every run, so this counts the fill run only
+		if len(f.creating()) != 0 {
+			t.Errorf("%s fill: creates %d, want 0", typ, len(f.creating()))
 		}
 	}
 }
@@ -460,20 +468,43 @@ func TestTempoLogDuplicateMatchesByIssueIDWhenJiraHidesTheKey(t *testing.T) {
 }
 
 func TestTempoLogClosedAccounts(t *testing.T) {
-	// --account naming a closed account is an error and nothing is written
+	// --account naming a closed account is sent, with a warning
 	f := newLogCloud(t)
 	f.writes = true
 	out, err := f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--account", "OLD", "--apply", "--json")
-	if err == nil || len(f.creating()) != 0 || !strings.Contains(out, "account OLD is not OPEN in Tempo") {
+	if err != nil || len(f.creating()) != 1 || !strings.Contains(out, `"created":[`) {
 		t.Errorf("err %v creates %d out %s", err, len(f.creating()), out)
 	}
-	// the issue's own account is closed: no default, so --account is required
+	if got := f.bodies()[0]["attributes"]; !reflect.DeepEqual(got, attrs(attrKey, "OLD")) {
+		t.Errorf("attributes %v", got)
+	}
 	f = newLogCloud(t)
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--account", "OLD", "--json")
+	if err != nil || !strings.Contains(out, "account OLD is CLOSED, not OPEN; Tempo may reject it at --apply") ||
+		!strings.Contains(out, "account OLD is not in the issue's account list") {
+		t.Errorf("err %v out %s", err, out)
+	}
+	// the issue's own account is closed: never the default, the worklog goes without one
+	f = newLogCloud(t)
+	f.writes = true
 	f.worklogs = nil
 	f.issues["ACM-1"] = fakeIssue{101, "10015", "OLD"} // own account OLD is closed (linked, id 4)
-	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--json")
-	if err == nil || !strings.Contains(out, "no account for ACM-1, pass --account") {
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--comment", "c", "--json")
+	if err != nil || !strings.Contains(out, "ACM-1: no account, sent without one; Tempo may reject it at --apply") {
 		t.Errorf("err %v out %s", err, out)
+	}
+	// the dry run's --json fed back through --plan - sends the same request: no account attribute
+	withStdin(t, out)
+	if _, err = f.run("tempo", "log", "--plan", "-", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-21", "--hours", "1", "--comment", "c", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.tempoCalls("POST", "/worklogs") {
+		if _, ok := c.json(t)["attributes"]; ok {
+			t.Errorf("attribute sent for a worklog without account: %s", c.Body)
+		}
 	}
 	// a last-used account that has been closed since is skipped
 	f = newLogCloud(t)

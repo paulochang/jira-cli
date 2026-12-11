@@ -33,7 +33,7 @@ func tempoLog(args []string) error {
 	fs.StringVar(&start, "start", "", "start time HH:MM (default 09:00)")
 	fs.StringVar(&billArg, "billable", "", "billable hours; 0 is non-billable (default: not sent, and Tempo sets it to the hours)")
 	fs.StringVar(&planFile, "plan", "", "plan file (JSON), or - for stdin")
-	fs.BoolVar(&force, "force", false, "allow non-working days and, when applying, approved/submitted periods")
+	fs.BoolVar(&force, "force", false, "when applying, allow approved/submitted periods")
 	fs.BoolVar(&apply, "apply", false, "write the worklogs (default: dry run)")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -233,6 +233,7 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 	sort.Strings(keys)
 	allowed := map[string][]string{}
 	selected := map[string]string{}
+	status := map[string]string{}
 	last := map[string]string{}
 	for _, k := range keys {
 		ti := p.issues[k]
@@ -243,6 +244,10 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 		}
 		list := []string{}
 		for _, a := range accts {
+			status[a.Key] = a.Status
+			if a.Status != "" && a.Status != "OPEN" {
+				continue // listed by Tempo, but never allowed by default
+			}
 			list = append(list, a.Key)
 			if a.Selected {
 				selected[k] = a.Key
@@ -262,13 +267,16 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 			e.Account, e.src = last[e.Issue], "last-used"
 		case selected[e.Issue] != "":
 			e.Account, e.src = selected[e.Issue], "issue default"
-		case !missing[e.Issue]:
-			missing[e.Issue] = true
-			p.errors = append(p.errors, fmt.Sprintf("no account for %s, pass --account", e.Issue))
+		default:
+			e.src = "none"
+			if !missing[e.Issue] {
+				missing[e.Issue] = true
+				p.warnings = append(p.warnings, fmt.Sprintf("%s: no account, sent without one; Tempo may reject it at --apply", e.Issue))
+			}
 		}
-		if e.Account != "" && cl.IsClosedAccount(e.Account) && !closedSeen[e.Account] {
+		if e.Account != "" && e.src == "flag" && cl.IsClosedAccount(e.Account) && !closedSeen[e.Account] {
 			closedSeen[e.Account] = true
-			p.errors = append(p.errors, fmt.Sprintf("account %s is not OPEN in Tempo, pass another --account", e.Account))
+			p.warnings = append(p.warnings, closedWarning(e.Account, status[e.Account]))
 		}
 		if e.Start == "" {
 			e.Start = defaultStart
@@ -276,7 +284,7 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 	}
 
 	res, err := planAll(entries, planCtx{Schedule: sched, Existing: existing, Today: today.Format("2006-01-02"),
-		LastBooked: lastBooked, Allowed: allowed, Force: force})
+		LastBooked: lastBooked, Allowed: allowed})
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +374,7 @@ type dayOut struct {
 func (p *logPlan) dayOuts() []dayOut {
 	out := []dayOut{}
 	for _, d := range p.res.Days {
-		o := dayOut{Date: d.Date, Logged: hoursOf(d.Logged), New: hoursOf(d.New), Required: hoursOf(d.Cap), Accounts: []acctOut{}}
+		o := dayOut{Date: d.Date, Logged: hoursOf(d.Logged), New: hoursOf(d.New), Required: hoursOf(d.Required), Accounts: []acctOut{}}
 		seen := map[acctOut]bool{}
 		for _, e := range d.Resolved {
 			a := acctOut{e.Issue, e.Account, e.src}
@@ -409,9 +417,13 @@ func (p *logPlan) printDryRun(c *common) error {
 		return nil
 	}
 	for _, d := range p.res.Days {
-		fmt.Printf("%s %s→%s (+%s) / %s\n", d.Date, hoursText(d.Logged), hoursText(d.Logged+d.New), hoursText(d.New), hoursText(d.Cap))
+		fmt.Printf("%s %s→%s (+%s) / %s\n", d.Date, hoursText(d.Logged), hoursText(d.Logged+d.New), hoursText(d.New), hoursText(d.Required))
 		for _, e := range d.Resolved {
-			fmt.Printf("  %s\t%s\t%s(%s)\t%s\n", e.Issue, hoursText(e.Hours.Seconds), e.Account, e.src, commentCell(e.Comment))
+			acct := e.Account
+			if acct == "" {
+				acct = "-"
+			}
+			fmt.Printf("  %s\t%s\t%s(%s)\t%s\n", e.Issue, hoursText(e.Hours.Seconds), acct, e.src, commentCell(e.Comment))
 		}
 	}
 	for _, s := range p.skipped {
@@ -440,7 +452,9 @@ func newWorklog(worker string, issueID int64, attrKey string, e planEntry) clien
 		StartTime:        e.Start + ":00",
 		TimeSpentSeconds: e.Hours.Seconds,
 		Description:      e.Comment,
-		Attributes:       []client.Attribute{{Key: attrKey, Value: e.Account}},
+	}
+	if e.Account != "" {
+		w.Attributes = []client.Attribute{{Key: attrKey, Value: e.Account}}
 	}
 	if e.Billable != nil {
 		b := int(math.Round(*e.Billable * 3600))
@@ -455,9 +469,15 @@ func (p *logPlan) apply(c *common, cl *client.Client) error {
 		return done(c, map[string]any{"created": []int{}},
 			fmt.Sprintf("nothing to log: %d already logged", len(p.skipped)))
 	}
-	attrKey, err := cl.AccountAttrKey()
-	if err != nil {
-		return err
+	attrKey := ""
+	for _, e := range p.resolved {
+		if e.Account != "" {
+			var err error
+			if attrKey, err = cl.AccountAttrKey(); err != nil {
+				return err
+			}
+			break
+		}
 	}
 	ids := []int{}
 	for i, e := range p.resolved {
@@ -494,4 +514,13 @@ func summary(n, total int, ids []int) string {
 		return head
 	}
 	return head + ": " + strings.Join(s, ", ")
+}
+
+// closedWarning words the warning for an explicit account that isn't OPEN;
+// status is empty when it isn't at hand.
+func closedWarning(account, status string) string {
+	if status == "" || status == "OPEN" {
+		return fmt.Sprintf("account %s is not OPEN; Tempo may reject it at --apply", account)
+	}
+	return fmt.Sprintf("account %s is %s, not OPEN; Tempo may reject it at --apply", account, status)
 }
