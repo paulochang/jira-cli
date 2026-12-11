@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - The plan is `docs/plan-cloud.md`. The live probe facts are `docs/cloud-probe-2026-12-09.md`; its sanitised responses are the fixtures in `testdata/cloud/`.
 - Design decisions and their reasons are in the codebase-memory ADR (`manage_adr`, project `<index-project>`). Read it with `mode: "get"`; the default `outline` returns only headings. The ADR is not in git, so change it only with `set_sections` (`update` replaces the whole document). `set_sections` matches only `##` headings: naming the `#` title (to edit the Status line) appends a duplicate `##` section, so check the result with `outline` afterwards.
+  - The ADR describes only the current architecture (cap 8000 characters). History goes in git as `docs/adr-*.md` (`adr-server-2026-11-02.md`, `adr-cloud-2026-12-11.md`). For a rewrite, archive the current text there verbatim first, then `update`.
 
 ## The skill
 
