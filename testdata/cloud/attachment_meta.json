@@ -1,0 +1,22 @@
+{
+  "id": "10001",
+  "self": "https://example.atlassian.net/rest/api/2/attachment/10001",
+  "filename": "sample-report.csv",
+  "author": {
+    "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+    "accountId": "557058:00000000-0000-0000-0000-000000000001",
+    "avatarUrls": {
+      "48x48": "https://avatar.example.com/a.png",
+      "24x24": "https://avatar.example.com/a.png",
+      "16x16": "https://avatar.example.com/a.png",
+      "32x32": "https://avatar.example.com/a.png"
+    },
+    "displayName": "Ana Lima",
+    "active": true
+  },
+  "created": "2026-11-27T13:11:48.611+0200",
+  "size": 84992,
+  "mimeType": "text/csv",
+  "properties": {},
+  "content": "https://example.atlassian.net/rest/api/2/attachment/content/10001"
+}
