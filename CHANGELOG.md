@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-11)
 
 - `jira api get`, `post`, `put` and `delete` send any Jira REST request, `jira api search` finds an endpoint and `jira api describe` shows its parameters. `post`, `put` and `delete` take a JSON body from `--input FILE` or `-`, and `--dry-run` shows the request without sending it.
 - `jira issue attachments KEY` lists an issue's files and `jira attachment download` saves them, by ID or with `--issue KEY`.
