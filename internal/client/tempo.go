@@ -520,7 +520,7 @@ var accountSelfRe = regexp.MustCompile(`/accounts/(\d+)$`)
 // account reads one Tempo account by its numeric id (cached per run).
 func (c *Client) account(id int) (Account, string, error) {
 	if a, ok := c.tc.accounts[id]; ok {
-		return a, "OPEN", nil // only OPEN accounts are cached
+		return a, a.Status, nil
 	}
 	var a struct {
 		ID     int    `json:"id"`
@@ -536,12 +536,10 @@ func (c *Client) account(id int) (Account, string, error) {
 	if a.Status != "OPEN" {
 		c.markClosed(a.Key)
 	}
-	if a.Status == "OPEN" {
-		if c.tc.accounts == nil {
-			c.tc.accounts = map[int]Account{}
-		}
-		c.tc.accounts[id] = acct
+	if c.tc.accounts == nil {
+		c.tc.accounts = map[int]Account{}
 	}
+	c.tc.accounts[id] = acct
 	return acct, a.Status, nil
 }
 
@@ -554,13 +552,14 @@ func (c *Client) markClosed(key string) {
 
 // IsClosedAccount reports whether an account key was seen in this run (as a
 // linked account, or as an issue's own value) with a status other than OPEN.
-// Such an account is never listed by Accounts.
+// Accounts still lists it, with its Status.
 func (c *Client) IsClosedAccount(key string) bool { return c.tc.closed[key] }
 
-// Accounts lists the accounts a worklog on the issue may use: the OPEN
-// accounts linked to its project, sorted by key, plus the issue's own Account
-// field value (marked Selected, and appended when the project doesn't link
-// it). One request for the links and one per linked account (cached).
+// Accounts lists every account linked to the issue's project, whatever its
+// Status, sorted by key, plus the issue's own Account field value (appended
+// when the project doesn't link it). Selected marks the issue's own account
+// and is only ever set for an OPEN one; callers filter on Status. One
+// request for the links and one per linked account (cached).
 func (c *Client) Accounts(ti TempoIssue) ([]Account, error) {
 	raws, err := c.tempoPages("GET", "/account-links/project/"+url.PathEscape(ti.ProjectID), nil, nil)
 	if err != nil {
@@ -588,32 +587,30 @@ func (c *Client) Accounts(ti TempoIssue) ([]Account, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tempo account %d: %w", id, err)
 		}
-		if status == "OPEN" {
-			a.Selected = ti.Own != nil && a.Key == ti.Own.Key
-			out = append(out, a)
-		}
+		a.Selected = status == "OPEN" && ti.Own != nil && a.Key == ti.Own.Key
+		out = append(out, a)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	if ti.Own != nil {
 		found := false
 		for _, a := range out {
-			found = found || a.Selected
+			found = found || a.Key == ti.Own.Key
 		}
 		if !found {
 			// Not linked to the project: ask Tempo for its status rather than
-			// trusting the Forge field's copy. A closed account is neither
-			// offered nor the default.
-			status := ti.Own.Status
-			if ti.Own.ID != 0 {
-				if _, st, err := c.account(ti.Own.ID); err == nil {
-					status = st
+			// trusting the Forge field's copy. A closed account is listed but
+			// is never the default.
+			own := *ti.Own
+			if own.ID != 0 {
+				if _, st, err := c.account(own.ID); err == nil {
+					own.Status = st
 				}
 			}
-			if status != "" && status != "OPEN" {
-				c.markClosed(ti.Own.Key)
-			} else {
-				out = append(out, *ti.Own)
+			if own.Status != "" && own.Status != "OPEN" {
+				c.markClosed(own.Key)
+				own.Selected = false
 			}
+			out = append(out, own)
 		}
 	}
 	return out, nil

@@ -152,14 +152,23 @@ func TestResolveUserNameRules(t *testing.T) {
 	}
 }
 
-func TestResolveUserSkipsInactive(t *testing.T) {
+func TestResolveUserInactive(t *testing.T) {
 	cl, _ := resolverClient(t, []any{user("1", "Old Timer", "o@x", false), user("2", "Old Timer", "o2@x", true)})
 	if u, err := resolveUser(cl, "Old Timer", userScope{}); err != nil || u.AccountID != "557058:2" {
 		t.Fatalf("%+v %v", u, err)
 	}
+	// writes never take an inactive user
 	cl, _ = resolverClient(t, []any{user("1", "Gone", "g@x", false)})
-	if _, err := resolveUser(cl, "Gone", userScope{}); err == nil {
-		t.Fatal("an inactive-only match must be an error")
+	if _, err := resolveUser(cl, "Gone", userScope{Write: true}); err == nil || !strings.Contains(err.Error(), "no user matches") {
+		t.Fatalf("a write must not resolve an inactive user: %v", err)
+	}
+	// reads fall back to inactive users when no active one matches
+	if u, err := resolveUser(cl, "Gone", userScope{}); err != nil || u.AccountID != "557058:1" {
+		t.Fatalf("read fallback: %+v %v", u, err)
+	}
+	cl, _ = resolverClient(t, []any{user("1", "Gone", "g@x", false)})
+	if u, err := resolveUser(cl, "g@x", userScope{}); err != nil || u.AccountID != "557058:1" {
+		t.Fatalf("read fallback by email: %+v %v", u, err)
 	}
 }
 

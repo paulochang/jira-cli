@@ -775,9 +775,13 @@ func TestTempoAccounts(t *testing.T) {
 		f.wl(1, "2026-08-01", "09:00:00", "ACM-1", 3600, "ACC-D", "older"),
 	}
 	pinNow(t, time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC))
+	errb := captureStderr(t)
 	out, err := f.run("tempo", "accounts", "acm-1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if errb.String() != "1 non-OPEN accounts hidden (--all lists them)\n" {
+		t.Errorf("hint %q", errb.String())
 	}
 	want := "KEY\tNAME\tDEFAULT\tLAST\n1000000004\tName of 1000000004\t\tyes\nACC-D\tName of ACC-D\tyes\t\nACC-F\tName of ACC-F"
 	if out != want {
@@ -801,6 +805,29 @@ func TestTempoAccounts(t *testing.T) {
 	json.Unmarshal([]byte(out), &js)
 	if len(js) != 3 || js[1]["key"] != "ACC-D" || js[1]["selected"] != true || js[0]["last"] != true || js[2]["selected"] != nil {
 		t.Errorf("json: %s", out)
+	}
+	out, err = f.run("tempo", "accounts", "ACM-1", "--all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "KEY\tNAME\tSTATUS\tDEFAULT\tLAST\n1000000004\tName of 1000000004\tOPEN\t\tyes\nACC-D\tName of ACC-D\tOPEN\tyes\t\nACC-F\tName of ACC-F\tOPEN\t\t\nOLD\tName of OLD\tCLOSED"
+	if out != want {
+		t.Errorf("--all table:\n%q\nwant:\n%q", out, want)
+	}
+	out, err = f.run("tempo", "accounts", "ACM-1", "--all", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js = nil
+	json.Unmarshal([]byte(out), &js)
+	if len(js) != 4 || js[3]["key"] != "OLD" || js[3]["status"] != "CLOSED" || js[3]["selected"] != nil {
+		t.Errorf("--all json: %s", out)
+	}
+	// no closed accounts: no hint
+	f.accounts = f.accounts[:3]
+	errb.Reset()
+	if _, err := f.run("tempo", "accounts", "ACM-1"); err != nil || errb.Len() != 0 {
+		t.Errorf("err %v hint %q", err, errb.String())
 	}
 	if _, err := f.run("tempo", "accounts", "NOPE-1"); err == nil || !strings.Contains(err.Error(), "NOPE-1") {
 		t.Errorf("err %v", err)

@@ -27,7 +27,7 @@ type planEntry struct {
 	Billable *float64 `json:"billable,omitempty"`
 
 	issueID int64  // numeric issue id, when known; duplicates are matched on it first
-	src     string // where Account came from (flag, last-used, issue default); not part of the JSON
+	src     string // where Account came from (flag, last-used, issue default, none); not part of the JSON
 }
 
 // hours is a duration in whole seconds, or the placeholder "fill".
@@ -101,19 +101,19 @@ func normComment(issue, s string) string {
 }
 
 // requiredOn returns the required seconds for date and its day type (the
-// holiday name when there is one). A date missing from the schedule is an
-// error. A non-working day returns 0 seconds and no error.
-func requiredOn(sched []client.ScheduleDay, date string) (int, string, error) {
+// holiday name when there is one). A non-working day returns 0 seconds. A date
+// missing from the schedule also returns 0 seconds, with missing set.
+func requiredOn(sched []client.ScheduleDay, date string) (secs int, dayType string, missing bool) {
 	for _, day := range sched {
 		if day.Date == date {
 			t := day.Type
 			if day.Holiday != "" {
 				t = day.Holiday
 			}
-			return day.RequiredSeconds, t, nil
+			return day.RequiredSeconds, t, false
 		}
 	}
-	return 0, "", fmt.Errorf("no schedule for %s", date)
+	return 0, "", true
 }
 
 // dayInput is what planDay needs about one day.
@@ -121,6 +121,7 @@ type dayInput struct {
 	Date       string
 	Required   int
 	DayType    string              // schedule day type or holiday, for messages
+	NoSchedule bool                // the date is missing from the schedule
 	Existing   []client.Worklog    // existing worklogs; only those started on Date count
 	Today      string              // YYYY-MM-DD; empty disables the check
 	LastBooked string              // YYYY-MM-DD; empty disables the check
@@ -225,13 +226,18 @@ func planDay(in dayInput, entries []planEntry) (dayResult, error) {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%s: %s logged plus %s new is over the %s required",
 			in.Date, fmtHM(res.Logged), fmtHM(explicit), fmtHM(in.Required)))
 	}
-	if in.Required == 0 && explicit > 0 {
+	if in.NoSchedule && explicit > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s: no schedule in Tempo", in.Date))
+	} else if in.Required == 0 && explicit > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%s: non-working day (%s), no hours are required", in.Date, orDefault(in.DayType, "no type")))
 	}
 
 	// 3. Resolve fill.
 	for _, e := range live {
 		if e.Hours.Fill {
+			if in.NoSchedule {
+				return res, fmt.Errorf("%s: no schedule in Tempo, give explicit hours instead of fill", in.Date)
+			}
 			if in.Required == 0 {
 				return res, fmt.Errorf("%s: no required hours (%s), give explicit hours instead of fill", in.Date, orDefault(in.DayType, "no type"))
 			}
@@ -335,13 +341,9 @@ func planAll(entries []planEntry, ctx planCtx) (planResult, error) {
 			res.Errors = append(res.Errors, fmt.Sprintf("bad date %q (want YYYY-MM-DD)", date))
 			continue
 		}
-		req, dt, err := requiredOn(ctx.Schedule, date)
-		if err != nil {
-			res.Errors = append(res.Errors, err.Error())
-			continue
-		}
+		req, dt, noSched := requiredOn(ctx.Schedule, date)
 		day, err := planDay(dayInput{
-			Date: date, Required: req, DayType: dt, Existing: ctx.Existing,
+			Date: date, Required: req, DayType: dt, NoSchedule: noSched, Existing: ctx.Existing,
 			Today: ctx.Today, LastBooked: ctx.LastBooked, Allowed: ctx.Allowed,
 		}, byDate[date])
 		res.Days = append(res.Days, day)

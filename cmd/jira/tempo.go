@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -399,11 +400,14 @@ func tempoPeriod(args []string) error {
 }
 
 func tempoAccounts(args []string) error {
-	o, err := tempoParse("tempo accounts", args, 1, nil)
+	var all bool
+	o, err := tempoParse("tempo accounts", args, 1, func(fs *flag.FlagSet) {
+		fs.BoolVar(&all, "all", false, "also list accounts that are not OPEN, with their STATUS")
+	})
 	if err != nil {
 		return err
 	}
-	if err := needArgs(o.pos, 1, "tempo accounts KEY [--user U]"); err != nil {
+	if err := needArgs(o.pos, 1, "tempo accounts KEY [--user U] [--all]"); err != nil {
 		return err
 	}
 	cl, err := o.c.client()
@@ -426,24 +430,59 @@ func tempoAccounts(args []string) error {
 	if err != nil {
 		return err
 	}
+	isOpen := func(a client.Account) bool { return a.Status == "" || a.Status == "OPEN" }
+	hidden := 0
+	var shown []client.Account
+	for _, a := range accts {
+		if all || isOpen(a) {
+			shown = append(shown, a)
+		} else {
+			hidden++
+		}
+	}
+	if all { // OPEN first, then by key
+		sort.SliceStable(shown, func(i, j int) bool {
+			if oi, oj := isOpen(shown[i]), isOpen(shown[j]); oi != oj {
+				return oi
+			}
+			return shown[i].Key < shown[j].Key
+		})
+	}
 	type acctOut struct {
 		Key      string `json:"key"`
 		Name     string `json:"name"`
+		Status   string `json:"status,omitempty"`
 		Selected bool   `json:"selected,omitempty"`
 		Last     bool   `json:"last,omitempty"`
 		Global   bool   `json:"global,omitempty"`
 	}
-	out := make([]acctOut, len(accts))
-	rows := make([][]string, len(accts))
-	for i, a := range accts {
+	out := make([]acctOut, len(shown))
+	rows := make([][]string, len(shown))
+	for i, a := range shown {
 		isLast := last[ti.ID] == a.Key
-		out[i] = acctOut{a.Key, a.Name, a.Selected, isLast, a.Global}
-		rows[i] = []string{a.Key, a.Name, yes(a.Selected), yes(isLast)}
+		sel := a.Selected && isOpen(a)
+		st := ""
+		if all {
+			st = orDefault(a.Status, "OPEN")
+		}
+		out[i] = acctOut{a.Key, a.Name, st, sel, isLast, a.Global}
+		if all {
+			rows[i] = []string{a.Key, a.Name, st, yes(sel), yes(isLast)}
+		} else {
+			rows[i] = []string{a.Key, a.Name, yes(sel), yes(isLast)}
+		}
+	}
+	if hidden > 0 {
+		fmt.Fprintf(stderr, "%d non-OPEN accounts hidden (--all lists them)\n", hidden)
 	}
 	if o.c.json {
 		return o.c.printJSON(out)
 	}
-	table([]string{"KEY", "NAME", "DEFAULT", "LAST"}, rows)
+	if all {
+		table([]string{"KEY", "NAME", "STATUS", "DEFAULT", "LAST"}, rows)
+	} else {
+		table([]string{"KEY", "NAME", "DEFAULT", "LAST"}, rows)
+	}
 	return nil
 }
 

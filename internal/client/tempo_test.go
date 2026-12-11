@@ -429,7 +429,7 @@ func accountJSON(id int, key, status string) string {
 		`","name":"Account ` + key + `","status":"` + status + `","global":false}`
 }
 
-func TestAccountsFromProjectLinksOpenOnly(t *testing.T) {
+func TestAccountsFromProjectLinksWithStatus(t *testing.T) {
 	foreign, fl := fakeHost(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{}`) })
 	c, _, tl := twoHosts(t, jiraWithAccountField(t, issueWithAccount), func(r rec, w http.ResponseWriter) {
 		switch r.Path {
@@ -458,10 +458,13 @@ func TestAccountsFromProjectLinksOpenOnly(t *testing.T) {
 	}
 	var got []string
 	for _, a := range accts {
-		got = append(got, a.Key+":"+strconv.FormatBool(a.Selected))
+		got = append(got, a.Key+":"+strconv.FormatBool(a.Selected)+":"+a.Status)
 	}
-	if want := []string{"0000000003:false", "1000000001:true"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"0000000003:false:OPEN", "0000000009:false:CLOSED", "1000000001:true:OPEN"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("accounts %v, want %v", got, want)
+	}
+	if !c.IsClosedAccount("0000000009") {
+		t.Error("closed linked account not tracked")
 	}
 	if len(fl.reqs) != 0 {
 		t.Errorf("self URL requested: %v", fl.paths())
@@ -470,7 +473,7 @@ func TestAccountsFromProjectLinksOpenOnly(t *testing.T) {
 	if _, err := c.Accounts(ti); err != nil { // linked accounts are cached for the run
 		t.Fatal(err)
 	}
-	if extra := len(tl.reqs) - n; extra != 2 { // links again, and only the closed account again
+	if extra := len(tl.reqs) - n; extra != 1 { // only the links again: closed accounts are cached with their status
 		t.Errorf("%d extra requests", extra)
 	}
 }
@@ -507,7 +510,7 @@ func TestTempoErrorBodiesAndMissingToken(t *testing.T) {
 	}
 }
 
-func TestAccountsLeavesOutAClosedOwnAccount(t *testing.T) {
+func TestAccountsListsAClosedOwnAccountUnselected(t *testing.T) {
 	// the field's own copy says OPEN, Tempo says CLOSED: Tempo wins
 	c, _, _ := twoHosts(t, jiraWithAccountField(t, issueWithAccount), serve(map[string]string{
 		"GET /4/accounts/5209":               accountJSON(5209, acctKey1, "CLOSED"),
@@ -519,7 +522,8 @@ func TestAccountsLeavesOutAClosedOwnAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	accts, err := c.Accounts(ti)
-	if err != nil || len(accts) != 1 || accts[0].Key != "0000000003" || accts[0].Selected {
+	if err != nil || len(accts) != 2 || accts[0].Key != "0000000003" || accts[0].Selected ||
+		accts[1].Key != acctKey1 || accts[1].Status != "CLOSED" || accts[1].Selected {
 		t.Fatalf("%+v %v", accts, err)
 	}
 	if !c.IsClosedAccount(acctKey1) || c.IsClosedAccount("0000000003") {

@@ -61,8 +61,10 @@ func (s userScope) assignable() bool { return s.IssueKey != "" || s.Project != "
 //	                         displayName equals it (case-insensitive), else, for
 //	                         reads only (not scope.Write), the only candidate
 //
-// Search results leave out inactive users. Zero or several matches are an
-// error that lists every candidate as "displayName <email> accountId".
+// Writes consider only active users. Reads match the active ones first and
+// fall back to inactive users only when no active one matches. Zero or
+// several matches are an error that lists every candidate as
+// "displayName <email> accountId".
 func resolveUser(cl *client.Client, spec string, scope userScope) (userRef, error) {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
@@ -101,31 +103,24 @@ func resolveUser(cl *client.Client, spec string, scope userScope) (userRef, erro
 	if err != nil {
 		return userRef{}, err
 	}
-	var cands []userRef
+	var active, all []userRef
 	for _, m := range found {
-		if active, ok := m["active"].(bool); ok && !active {
+		u := userOf(m)
+		if u.AccountID == "" {
 			continue
 		}
-		if u := userOf(m); u.AccountID != "" {
-			cands = append(cands, u)
+		all = append(all, u)
+		if a, ok := m["active"].(bool); !ok || a {
+			active = append(active, u)
 		}
 	}
-	var match []userRef
-	if strings.Contains(spec, "@") {
-		for _, u := range cands {
-			if strings.EqualFold(u.Email, spec) {
-				match = append(match, u)
-			}
-		}
-	} else {
-		for _, u := range cands {
-			if strings.EqualFold(u.DisplayName, spec) {
-				match = append(match, u)
-			}
-		}
-		if len(match) == 0 && len(cands) == 1 && !scope.Write {
-			match = cands
-		}
+	// Writes only ever consider active users (Jira refuses inactive ones as
+	// assignees); reads try the active ones first, then everyone.
+	cands := active
+	match := matchUsers(cands, spec, scope.Write)
+	if len(match) == 0 && !scope.Write && len(all) > len(active) {
+		cands = all
+		match = matchUsers(cands, spec, false)
 	}
 	switch len(match) {
 	case 1:
@@ -137,6 +132,29 @@ func resolveUser(cl *client.Client, spec string, scope userScope) (userRef, erro
 		return userRef{}, fmt.Errorf("no exact match for %q; candidates: %s", spec, listUsers(cands))
 	}
 	return userRef{}, fmt.Errorf("user %q is ambiguous; candidates: %s", spec, listUsers(match))
+}
+
+// matchUsers picks the candidates equal to spec: by email when spec has an
+// "@", else by displayName, else (not for writes) the only candidate.
+func matchUsers(cands []userRef, spec string, write bool) []userRef {
+	var match []userRef
+	if strings.Contains(spec, "@") {
+		for _, u := range cands {
+			if strings.EqualFold(u.Email, spec) {
+				match = append(match, u)
+			}
+		}
+		return match
+	}
+	for _, u := range cands {
+		if strings.EqualFold(u.DisplayName, spec) {
+			match = append(match, u)
+		}
+	}
+	if len(match) == 0 && len(cands) == 1 && !write {
+		match = cands
+	}
+	return match
 }
 
 func listUsers(us []userRef) string {

@@ -323,8 +323,9 @@ func TestTempoEditAccountOfAnIssueJiraHidesAndClosedAccounts(t *testing.T) {
 		t.Errorf("issue read by id %d times", n)
 	}
 	f.allow = true
+	errb := captureStderr(t)
 	_, err = f.run("tempo", "edit", "11", "--account", "OLD", "--apply")
-	if err == nil || !strings.Contains(err.Error(), "account OLD is not OPEN") || len(f.puts) != 0 {
-		t.Errorf("err %v puts %d", err, len(f.puts))
+	if err != nil || len(f.puts) != 1 || !strings.Contains(errb.String(), "warning: account OLD is CLOSED, not OPEN; Tempo may reject it at --apply") {
+		t.Errorf("err %v puts %d stderr %q", err, len(f.puts), errb.String())
 	}
 }

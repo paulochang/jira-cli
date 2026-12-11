@@ -270,24 +270,18 @@ func TestRequiredOn(t *testing.T) {
 		date     string
 		want     int
 		wantType string
-		wantErr  string
+		missing  bool
 	}{
-		{"working day", "2026-10-16", 7 * h1, "WORKING_DAY", ""},
-		{"non-working day", "2026-10-17", 0, "NON_WORKING_DAY", ""},
-		{"holiday names the holiday", "2026-10-19", 0, "X", ""},
-		{"missing date", "2026-11-01", 0, "", "no schedule for 2026-11-01"},
+		{"working day", "2026-10-16", 7 * h1, "WORKING_DAY", false},
+		{"non-working day", "2026-10-17", 0, "NON_WORKING_DAY", false},
+		{"holiday names the holiday", "2026-10-19", 0, "X", false},
+		{"missing date is not an error", "2026-11-01", 0, "", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, typ, err := requiredOn(sched, tc.date)
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("err = %v, want %q", err, tc.wantErr)
-				}
-				return
-			}
-			if err != nil || got != tc.want || typ != tc.wantType {
-				t.Errorf("got %d, %q, %v; want %d, %q", got, typ, err, tc.want, tc.wantType)
+			got, typ, missing := requiredOn(sched, tc.date)
+			if missing != tc.missing || got != tc.want || typ != tc.wantType {
+				t.Errorf("got %d, %q, %v; want %d, %q, %v", got, typ, missing, tc.want, tc.wantType, tc.missing)
 			}
 		})
 	}
@@ -435,11 +429,22 @@ func TestPlanAll(t *testing.T) {
 		ent("2026-10-21", "ACM-1", h1, "c"),
 	}
 	res, err = planAll(bad, ctx)
-	if err != nil || len(res.Errors) != 2 {
+	if err != nil || len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "day already full") {
 		t.Fatalf("errors = %v, %v", res.Errors, err)
 	}
-	if !strings.Contains(res.Errors[1], "no schedule for 2026-10-22") {
-		t.Errorf("errors = %v", res.Errors)
+	// a date missing from the schedule warns for explicit hours and is an error for fill
+	found := false
+	for _, d := range res.Days {
+		for _, w := range d.Warnings {
+			found = found || w == "2026-10-22: no schedule in Tempo"
+		}
+	}
+	if !found {
+		t.Errorf("no 'no schedule' warning in %+v", res.Days)
+	}
+	res, err = planAll([]planEntry{fillEnt("2026-10-22", "ACM-1", "f")}, ctx)
+	if err != nil || len(res.Errors) != 1 || res.Errors[0] != "2026-10-22: no schedule in Tempo, give explicit hours instead of fill" {
+		t.Errorf("fill errors = %v, %v", res.Errors, err)
 	}
 	if _, err := planAll(nil, ctx); err == nil {
 		t.Error("empty plan should error")

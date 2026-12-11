@@ -253,7 +253,8 @@ func TestTempoLogAccountOrder(t *testing.T) {
 	is.acct = ""
 	f.issues["HR-9"] = is
 	out, err = run("HR-9")
-	if err == nil || !strings.Contains(out, `"errors":["no account for HR-9, pass --account"]`) {
+	if err != nil || acct(out) != "" || !strings.Contains(out, `"source":"none"`) ||
+		!strings.Contains(out, `"warnings":["HR-9: no account, sent without one; Tempo may reject it at --apply"]`) {
 		t.Errorf("none: %v %s", err, out)
 	}
 	// an account that isn't offered for the issue is a warning, not an error
@@ -467,20 +468,43 @@ func TestTempoLogDuplicateMatchesByIssueIDWhenJiraHidesTheKey(t *testing.T) {
 }
 
 func TestTempoLogClosedAccounts(t *testing.T) {
-	// --account naming a closed account is an error and nothing is written
+	// --account naming a closed account is sent, with a warning
 	f := newLogCloud(t)
 	f.writes = true
 	out, err := f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--account", "OLD", "--apply", "--json")
-	if err == nil || len(f.creating()) != 0 || !strings.Contains(out, "account OLD is not OPEN in Tempo") {
+	if err != nil || len(f.creating()) != 1 || !strings.Contains(out, `"created":[`) {
 		t.Errorf("err %v creates %d out %s", err, len(f.creating()), out)
 	}
-	// the issue's own account is closed: no default, so --account is required
+	if got := f.bodies()[0]["attributes"]; !reflect.DeepEqual(got, attrs(attrKey, "OLD")) {
+		t.Errorf("attributes %v", got)
+	}
 	f = newLogCloud(t)
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--account", "OLD", "--json")
+	if err != nil || !strings.Contains(out, "account OLD is CLOSED, not OPEN; Tempo may reject it at --apply") ||
+		!strings.Contains(out, "account OLD is not in the issue's account list") {
+		t.Errorf("err %v out %s", err, out)
+	}
+	// the issue's own account is closed: never the default, the worklog goes without one
+	f = newLogCloud(t)
+	f.writes = true
 	f.worklogs = nil
 	f.issues["ACM-1"] = fakeIssue{101, "10015", "OLD"} // own account OLD is closed (linked, id 4)
-	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--json")
-	if err == nil || !strings.Contains(out, "no account for ACM-1, pass --account") {
+	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "1", "--comment", "c", "--json")
+	if err != nil || !strings.Contains(out, "ACM-1: no account, sent without one; Tempo may reject it at --apply") {
 		t.Errorf("err %v out %s", err, out)
+	}
+	// the dry run's --json fed back through --plan - sends the same request: no account attribute
+	withStdin(t, out)
+	if _, err = f.run("tempo", "log", "--plan", "-", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-21", "--hours", "1", "--comment", "c", "--apply"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.tempoCalls("POST", "/worklogs") {
+		if _, ok := c.json(t)["attributes"]; ok {
+			t.Errorf("attribute sent for a worklog without account: %s", c.Body)
+		}
 	}
 	// a last-used account that has been closed since is skipped
 	f = newLogCloud(t)
