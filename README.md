@@ -139,7 +139,7 @@ The tests never contact a real Jira. They use local fake servers, and any new te
 
 To run against the real site, set the environment variables `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` (and `TEMPO_TOKEN` for Tempo), for example `export JIRA_URL=https://example.atlassian.net`, or run `jira login` once. The tool never reads a `.env` file itself.
 
-Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh VERSION` produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so use a new `VERSION` whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes.
+Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh` (it reads the version from the `VERSION` file) produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so raise `VERSION` (and add an entry to `CHANGELOG.md`) whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes. After the release PR is merged, `scripts/release.sh` checks them, tags the release and builds the installer.
 
 ## How the code is laid out
 

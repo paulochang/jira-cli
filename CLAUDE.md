@@ -27,8 +27,15 @@ go test ./cmd/jira -run TestIssueTransition -v   # a single test / group
 go install ./cmd/jira               # install the global binary to ~/go/bin/jira
 scripts/update-apispec.sh         # refresh the embedded OpenAPI index (network: public Atlassian downloads), then commit internal/apispec/index.json.gz
 claude plugin update jira-cli@jira-cli-marketplace --scope user   # after installing a newer .pkg: load its skill (needs a higher VERSION)
-TEAM_ID=BY93586442 NOTARY_PROFILE=jira-notary scripts/package-macos.sh VERSION  # dist/jira-VERSION.pkg (installs /usr/local/bin/jira, /Applications/Jira Setup.app and the Claude Code plugin in /usr/local/share/jira-cli/claude-plugin) inside dist/jira-VERSION.dmg, plus dist/jira-cli-VERSION.plugin and dist/jira-cli-skill-VERSION.zip for a manual upload to the Claude app; signs/notarizes when identities and the profile exist; needs Xcode's swiftc
+TEAM_ID=BY93586442 NOTARY_PROFILE=jira-notary scripts/package-macos.sh  # reads VERSION (an argument or $VERSION overrides, for test builds): dist/jira-VERSION.pkg (installs /usr/local/bin/jira, /Applications/Jira Setup.app and the Claude Code plugin in /usr/local/share/jira-cli/claude-plugin) inside dist/jira-VERSION.dmg, plus dist/jira-cli-VERSION.plugin and dist/jira-cli-skill-VERSION.zip for a manual upload to the Claude app; signs/notarizes when identities and the profile exist; needs Xcode's swiftc
+scripts/release.sh [--dry-run]      # on a clean main equal to origin/main: checks VERSION, CHANGELOG.md and the tags, tags v$VERSION, runs package-macos.sh; never pushes (see "Releasing")
 ```
+
+## Releasing
+
+- `VERSION` (repo root) is the release version and `CHANGELOG.md` lists it, newest first. Bump `VERSION` and add the `## X.Y.Z (unreleased)` entry in the PR that changes the CLI or the skill: a skill change needs a bump, or `plugin update` won't pick it up. `TestVersionFileAndChangelog` checks that the first heading names `VERSION`.
+- Set the date in the release PR (`## X.Y.Z (YYYY-MM-DD)`); `release.sh` refuses an `(unreleased)` heading and never edits files.
+- After the merge, on main: `scripts/release.sh --dry-run`, then `scripts/release.sh` (with `TEAM_ID` and `NOTARY_PROFILE`), then `git push origin vX.Y.Z`, upload the `.dmg` and paste the section into the release page. `RELEASE_ALLOW_BRANCH=1` and `PACKAGE_SCRIPT` exist for testing the script only.
 
 - On this machine `~/go/bin` comes before `/usr/local/bin` on `PATH`, so bare `jira` is the `go install` binary, not the `.pkg`'s. After changing code run `go install ./cmd/jira` first, or use `go run ./cmd/jira …`.
 - Against the real site the CLI needs `JIRA_URL` (the site), `JIRA_EMAIL` and `JIRA_TOKEN` (an Atlassian API token), plus `TEMPO_TOKEN` for `tempo`, from the environment however the machine provides secrets, or the login saved by `jira login` (keychain), which is what the shipped skill relies on. Optional: `JIRA_API_URL` (the gateway `https://api.atlassian.com/ex/jira/<cloudId>`, skips the per-run route lookup), `TEMPO_URL`, `JIRA_CONFIG`, `JIRA_CA_FILE`, `JIRA_INSECURE`. The CLI never reads a dotenv file itself.
