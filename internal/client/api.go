@@ -302,6 +302,9 @@ func (c *Client) Sprints(boardID int, state string, limit int) ([]map[string]any
 	return c.paged(fmt.Sprintf("/rest/agile/1.0/board/%d/sprint", boardID), q, 50, limit)
 }
 
+// fieldPageSize is /field/search's own default maxResults; it is never raised.
+const fieldPageSize = 50
+
 // Fields lists field definitions through /field/search, sorted by name.
 // custom restricts to custom fields (server-side type=custom). Without search
 // the server orders and pages (limit <= 0 means all). With search, /field/search
@@ -317,7 +320,7 @@ func (c *Client) Fields(search string, custom bool, limit int) ([]map[string]any
 	}
 	if search == "" {
 		q.Set("orderBy", "name")
-		return c.paged("/rest/api/2/field/search", q, 100, limit)
+		return c.paged("/rest/api/2/field/search", q, fieldPageSize, limit)
 	}
 	var all []map[string]any
 	seen := map[string]bool{}
@@ -327,7 +330,7 @@ func (c *Client) Fields(search string, custom bool, limit int) ([]map[string]any
 			qq[k] = v
 		}
 		qq.Set(extra, val)
-		items, _, err := c.paged("/rest/api/2/field/search", qq, 100, 0)
+		items, _, err := c.paged("/rest/api/2/field/search", qq, fieldPageSize, 0)
 		for _, it := range items {
 			id, _ := it["id"].(string)
 			name, _ := it["name"].(string)
