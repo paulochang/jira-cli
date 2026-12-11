@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 (unreleased)
+## 0.4.1 (2026-12-11)
 
 - Skill: `login` keeps a token in the config file when the keychain fails or the machine isn't a Mac. `attachment download` writes local files (never over an existing one without `--force`) and changes nothing in Jira.
 - Skill: the Tempo dry-run warnings list is complete (half-hour rounding, empty comment, today or future dates, backfill, an account not on the issue, billable above hours).
