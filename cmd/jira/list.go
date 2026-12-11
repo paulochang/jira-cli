@@ -71,7 +71,7 @@ func subcommand(group string, args []string) ([]string, error) {
 		return nil, err
 	}
 	if args[0] != "list" {
-		return nil, usageError(group + ": expected subcommand 'list'")
+		return nil, unknownSub(group, args[0])
 	}
 	return args[1:], nil
 }

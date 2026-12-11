@@ -27,14 +27,14 @@ Commands:
   issue view KEY [--fields a,b,c]
   issue fields --project P [--type T] [--required]   (createmeta: types, or fields of a type)
   issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]...
-  issue comment KEY [--body B] [--limit N]   (lists comments without --body)
+  issue comment KEY [--body B] [--limit N (default 20, 0 = all)]   (lists comments without --body)
   issue transition KEY [--to NAME_OR_ID]   (lists transitions without --to)
   issue assign KEY --user USER | --unassign
   issue attach KEY FILE
-  issue attachments KEY [--name GLOB]... [--type T]... [--limit N]   (files attached to an issue, newest first; the same filters as attachment download)
+  issue attachments KEY [--name GLOB]... [--type T]... [--limit N (default 20, 0 = all)]   (files attached to an issue, newest first; the same filters as attachment download)
   attachment download ID... [--dir DIR | -o|--output FILE|DIR|-] [--force] [--dry-run] [--follow-redirects]   (-o: one ID only; - writes to stdout; --dry-run prints the plan and downloads nothing)
   attachment download --issue KEY [--name GLOB]... [--type T]... [--dir DIR] [--force] [--dry-run] [--follow-redirects]   (every attachment of the issue, or the filtered ones; plans and checks everything before any download)
-  issue changelog KEY [--field F]... [--limit N] [--since D]   (field changes, newest 20 entries, printed oldest to newest; --since D is YYYY-MM-DD in your time zone)
+  issue changelog KEY [--field F]... [--limit N (default 20, 0 = all)] [--since D]   (field changes, newest entries, printed oldest to newest; --since D is YYYY-MM-DD in your time zone)
   project list [--lead] [--limit N (default 50, 0 = all)]
   board list [--name S] [--project KEY] [--limit N (default 50, 0 = all)]
   sprint list --board ID [--state active|future|closed] [--limit N (default 50, 0 = all)]
@@ -47,9 +47,9 @@ Commands:
   tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
   tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (at least one of --hours, --comment, --account; dry run unless --apply)
   tempo delete ID [--force] [--apply]   (dry run unless --apply)
-  api search TERMS... [--method M] [--limit N]   (find a REST endpoint in the embedded OpenAPI index; offline)
+  api search TERMS... [--method M] [--limit N (default 20, 0 = all)]   (find a REST endpoint in the embedded OpenAPI index; offline)
   api describe METHOD PATH   (parameters and body of an endpoint, and the jira command that wraps it; offline)
-  api get PATH [--paginate] [--limit N] [--max-bytes N]   (GET any /rest/ path; pruned JSON, --raw verbatim; --limit needs --paginate)
+  api get PATH [--paginate] [--limit N (default 100, 0 = all)] [--max-bytes N (default 64 KB, 0 = all)]   (GET any /rest/ path; pruned JSON, --raw verbatim; --limit needs --paginate)
   api post PATH [--input FILE|-] [--dry-run]   (POST to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints the request and sends nothing)
   api put PATH [--input FILE|-] [--dry-run]   (PUT to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints the request and sends nothing)
   api delete PATH [--dry-run]   (DELETE any /rest/ path; a WRITE; --dry-run prints the request and sends nothing; an empty answer prints {"method","path","ok":true})
@@ -63,6 +63,29 @@ Environment: JIRA_URL JIRA_EMAIL JIRA_TOKEN JIRA_API_URL TEMPO_TOKEN TEMPO_URL J
 type usageError string
 
 func (e usageError) Error() string { return string(e) }
+
+// currentCmd is the command whose flags parse read last ("issue list"), so a
+// usage error raised after parsing can point at that command's own help. run
+// resets it; exitCode reads it.
+var currentCmd string
+
+// usageHint is a usageError raised before any flag parsing (an unknown
+// subcommand) that names the command whose help to read.
+type usageHint struct {
+	usageError
+	cmd string
+}
+
+func (e usageHint) Unwrap() error { return e.usageError }
+
+// helpFor is the help invocation a usage error points at: the command's own,
+// or the root's when no command is known.
+func helpFor(cmd string) string {
+	if cmd == "" {
+		return "jira help"
+	}
+	return "jira " + cmd + " -h"
+}
 
 // flagError is a flag parse error. The FlagSet's own output is discarded, so
 // exitCode prints the message once plus a hint naming the command (cmd).
@@ -89,6 +112,7 @@ func newFlags(name string) (*flag.FlagSet, *common) {
 	fs.BoolVar(&c.raw, "raw", false, "print JSON without pruning")
 	fs.BoolVar(&c.insecure, "insecure", false, "skip TLS verification")
 	fs.StringVar(&c.caFile, "ca-file", "", "extra CA bundle (PEM)")
+	fs.Usage = func() { leafUsage(fs) }
 	return fs, c
 }
 
@@ -97,10 +121,11 @@ func newFlags(name string) (*flag.FlagSet, *common) {
 // implies --json from here on, so output code only needs to check c.json.
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
+	currentCmd = fs.Name()
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				fs.SetOutput(stderr)
+				fs.SetOutput(os.Stdout) // requested help goes to stdout (read at call time, so tests can capture it)
 				fs.Usage()
 				return nil, err
 			}
@@ -183,13 +208,18 @@ func exitCode(err error, w io.Writer) int {
 		fmt.Fprint(w, usage) // bare `jira` is a request for help
 		return 2
 	case errors.As(err, &gh):
-		fmt.Fprint(w, groupUsage(gh.group))
 		if gh.asked {
-			return 0
+			return 0 // checkGroup already printed it to stdout
 		}
+		fmt.Fprint(w, groupUsage(gh.group)) // no subcommand: help as an error, on stderr
 		return 2
 	case errors.As(err, new(usageError)):
-		fmt.Fprintf(w, "error: %v\nrun 'jira help' for usage\n", err)
+		cmd := currentCmd
+		var uh usageHint
+		if errors.As(err, &uh) {
+			cmd = uh.cmd
+		}
+		fmt.Fprintf(w, "error: %v\nrun '%s' for usage\n", err, helpFor(cmd))
 		return 2
 	case errors.As(err, &fe):
 		fmt.Fprintf(w, "error: %v\nrun 'jira %s -h' for flags\n", err, fe.cmd)
@@ -202,8 +232,9 @@ func exitCode(err error, w io.Writer) int {
 
 var errNoCommand = usageError("missing command")
 
-// groupHelp asks exitCode to list a command group's subcommands: for -h
-// (asked, exit 0) or for no subcommand at all (exit 2, like a bare jira).
+// groupHelp is returned for a command group without a subcommand (exit 2, like
+// a bare jira: exitCode prints the help to stderr) or after -h/help (asked:
+// checkGroup has already printed the help to stdout, exit 0).
 type groupHelp struct {
 	group string
 	asked bool
@@ -219,6 +250,7 @@ func checkGroup(group string, args []string) error {
 	}
 	switch args[0] {
 	case "-h", "-help", "--help", "help":
+		fmt.Print(groupUsage(group))
 		return groupHelp{group: group, asked: true}
 	}
 	return nil
@@ -242,11 +274,14 @@ func run(args []string) error {
 	if len(args) == 0 {
 		return errNoCommand
 	}
+	currentCmd = ""
 	cmd, rest := args[0], args[1:]
 	switch cmd {
-	case "help", "-h", "--help":
+	case "-h", "--help":
 		fmt.Print(usage)
 		return nil
+	case "help":
+		return helpPath(rest)
 	case "version", "--version":
 		return cmdVersion(rest)
 	case "login":
@@ -278,7 +313,46 @@ func run(args []string) error {
 	case "attachment":
 		return cmdAttachment(rest)
 	}
-	return usageError("unknown command " + cmd)
+	return unknownCommand(cmd)
+}
+
+// unknownCommand is the usage error for a command jira does not have.
+func unknownCommand(cmd string) error {
+	return usageHint{usageError("unknown command " + cmd + "; commands: " + strings.Join(append(topNames(), "help"), ", ")), ""}
+}
+
+// groupNames are the commands that take a subcommand.
+var groupNames = []string{"issue", "project", "board", "sprint", "field", "tempo", "api", "attachment"}
+
+// helpPath is `jira help [PATH...]`: the help of that command, the same text
+// as `jira PATH -h` (stdout, exit 0). An unknown name lists the valid ones.
+func helpPath(path []string) error {
+	for len(path) > 0 && contains([]string{"-h", "--help", "help"}, path[len(path)-1]) {
+		path = path[:len(path)-1] // `help -h`, `help issue help` ask for the same help
+	}
+	for _, p := range path {
+		if strings.HasPrefix(p, "-") {
+			return usageHint{usageError("help takes a command path, e.g. jira help issue list; got " + p), "help"}
+		}
+	}
+	if len(path) == 0 {
+		fmt.Print(usage)
+		return nil
+	}
+	if !contains(topNames(), path[0]) {
+		return unknownCommand(path[0])
+	}
+	max := 1
+	if subs := subNames(path[0]); contains(groupNames, path[0]) {
+		max = 2
+		if len(path) > 1 && !contains(subs, path[1]) {
+			return unknownSub(path[0], path[1])
+		}
+	}
+	if len(path) > max {
+		return usageHint{usageError("help: unexpected argument " + path[max]), "help"}
+	}
+	return run(append(path, "-h"))
 }
 
 // simple runs a no-argument command that returns one JSON object.

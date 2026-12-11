@@ -40,7 +40,7 @@ func cmdAPI(args []string) error {
 	case "delete":
 		return cmdAPIWrite("DELETE", args[1:])
 	}
-	return usageError("api: unknown subcommand " + args[0])
+	return unknownSub("api", args[0])
 }
 
 // moreHint is the stderr line for a list that was cut off: shown rows, the
@@ -126,8 +126,8 @@ func cmdAPIGet(args []string) error {
 	var paginate bool
 	var limit, maxBytes int
 	fs.BoolVar(&paginate, "paginate", false, "follow the paging of a list and merge the pages")
-	fs.IntVar(&limit, "limit", defaultAPILimit, "with --paginate, stop after N items (0 = all)")
-	fs.IntVar(&maxBytes, "max-bytes", defaultMaxBytes, "fail instead of printing more than N bytes (0 = all)")
+	fs.IntVar(&limit, "limit", defaultAPILimit, "with --paginate, stop after N items (default 100, 0 = all)")
+	fs.IntVar(&maxBytes, "max-bytes", defaultMaxBytes, "fail instead of printing more than N bytes (default 64 KB, 0 = all)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err

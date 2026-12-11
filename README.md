@@ -91,7 +91,7 @@ jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
 { "permissions": { "allow": ["Bash(jira api get:*)", "Bash(jira api search:*)", "Bash(jira api describe:*)"] } }
 ```
 
-`jira help` lists every command, and `jira <command> -h` lists the flags of one command. Add `--json` to any command when a program needs exact values instead of a table.
+`jira help` lists every command, and `jira <command> -h` (or `jira help <command>`) lists the flags of one command. Add `--json` to any command when a program needs exact values instead of a table.
 
 ## Safety
 

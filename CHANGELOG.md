@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2 (unreleased)
+
+- `jira <command> -h` now starts with the command's usage line (positionals included), lists one line per flag with `--long` names and no doubled `(default N)`, and says what the command prints: the table `Columns:`, the `JSON fields:` and the `more:` hint of capped lists.
+- A stray positional is reported as `unexpected argument X` (not `--jql is required`), and an unknown subcommand lists the valid ones.
+- Usage errors point at the command's own help (`run 'jira issue list -h' for usage`); the root usage shows the defaults of `--limit` and `--max-bytes`.
+- Requested help (`-h`, `--help`, `jira help`) is printed on stdout with exit 0; help after a usage error stays on stderr with exit 2. `jira help <command>` shows the same help as `jira <command> -h`.
+- Skill: describes the new error hints and `-h` output.
+
 ## 0.4.1 (2026-12-11)
 
 - Skill: `login` keeps a token in the config file when the keychain fails or the machine isn't a Mac. `attachment download` writes local files (never over an existing one without `--force`) and changes nothing in Jira.

@@ -183,7 +183,7 @@ func issueAttachments(args []string) error {
 	var names, types multi
 	fs.Var(&names, "name", "only files whose name matches GLOB, case-insensitive (repeatable)")
 	fs.Var(&types, "type", "only this MIME type, or a prefix ending in / such as image/ (repeatable)")
-	limit := fs.Int("limit", 20, "max files (0 = all)")
+	limit := fs.Int("limit", 20, "max files (default 20, 0 = all)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -246,7 +246,7 @@ func cmdAttachment(args []string) error {
 	case "download":
 		return attachmentDownload(args[1:])
 	}
-	return usageError("unknown attachment subcommand " + args[0])
+	return unknownSub("attachment", args[0])
 }
 
 // isTextual reports whether a MIME type is text a terminal can show.
