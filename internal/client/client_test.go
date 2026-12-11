@@ -960,3 +960,124 @@ func TestUsersBulkChunksAndPages(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadStreamsBytes(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write([]byte{0, 1, 2, 'a', 'b', 0xff})
+	})
+	var buf strings.Builder
+	q := url.Values{"redirect": {"false"}}
+	n, err := c.Download("/rest/api/2/attachment/content/90001", q, &buf)
+	if err != nil || n != 6 || buf.String() != "\x00\x01\x02ab\xff" {
+		t.Fatalf("n=%d err=%v body=%q", n, err, buf.String())
+	}
+	r := (*reqs)[0]
+	if r.Method != "GET" || r.Path != "/rest/api/2/attachment/content/90001" || r.RawQuery != "redirect=false" {
+		t.Errorf("request: %+v", r)
+	}
+	if r.Header.Get("Accept") != "*/*" {
+		t.Errorf("Accept = %q", r.Header.Get("Accept"))
+	}
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("me@example.com:tok"))
+	if r.Header.Get("Authorization") != want {
+		t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+	}
+}
+
+func TestDownloadRedirectHidesQueryAndIsNotFollowed(t *testing.T) {
+	var target string
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Header().Set("Location", target)
+		w.WriteHeader(303)
+	})
+	otherHits := 0
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHits++
+	}))
+	t.Cleanup(second.Close)
+	target = second.URL + "/media/abc?token=SECRET&x=1#frag"
+	var buf strings.Builder
+	n, err := c.Download("/rest/api/2/attachment/content/1", nil, &buf)
+	if err == nil || n != 0 || buf.Len() != 0 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	var je *client.Error
+	if !errors.As(err, &je) || je.Status != 303 {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(err.Error(), second.URL+"/media/abc") || strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "frag") {
+		t.Errorf("error = %v", err)
+	}
+	if len(*reqs) != 1 || otherHits != 0 {
+		t.Errorf("requests: first %d, other %d", len(*reqs), otherHits)
+	}
+}
+
+func TestDownloadErrorBody(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.WriteHeader(404)
+		w.Write([]byte(`{"errorMessages":["Attachment not found"],"errors":{}}`))
+	})
+	var buf strings.Builder
+	n, err := c.Download("/rest/api/2/attachment/content/9", nil, &buf)
+	var je *client.Error
+	if !errors.As(err, &je) || je.Status != 404 || !strings.Contains(err.Error(), "Attachment not found") || n != 0 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+}
+
+func TestDownloadErrorBodyIsCapped(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.WriteHeader(500)
+		w.Write([]byte(strings.Repeat("x", 3<<20)))
+	})
+	_, err := c.Download("/x", nil, io.Discard)
+	var je *client.Error
+	if !errors.As(err, &je) || len(je.Raw) != 1<<20 {
+		t.Fatalf("raw len = %d, err %v", len(je.Raw), err)
+	}
+}
+
+func TestDownloadKeepsGatewayPrefixAndSource(t *testing.T) {
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.WriteHeader(403)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := client.New(&config.Config{URL: srv.URL, APIURL: srv.URL + "/ex/jira/CLOUD", Email: "a@x", Token: "t", TokenSource: config.SourceEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard)
+	if path != "/ex/jira/CLOUD/rest/api/2/attachment/content/1" {
+		t.Errorf("path = %q", path)
+	}
+	var je *client.Error
+	if !errors.As(err, &je) || je.Status != 403 || je.Source == "" {
+		t.Errorf("err = %#v", err)
+	}
+}
+
+func TestDownloadClientHasNoTotalTimeout(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {})
+	if got := c.UploadHTTP().Timeout; got != 0 {
+		t.Errorf("Timeout = %v", got)
+	}
+	bare := &client.Client{BaseURL: "http://x", Email: "a", Token: "t"}
+	if got := bare.UploadHTTP().Timeout; got != 0 {
+		t.Errorf("bare Timeout = %v", got)
+	}
+}
+
+func TestSendRedirectHidesQuery(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Header().Set("Location", "https://files.example/a/b?X-Amz-Signature=SECRET#f")
+		w.WriteHeader(302)
+	})
+	err := c.AddComment("K-1", "hi")
+	if err == nil || !strings.Contains(err.Error(), "redirected to https://files.example/a/b ") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("err = %v", err)
+	}
+}

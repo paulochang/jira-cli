@@ -469,15 +469,7 @@ func (c *Client) send(hc *http.Client, t target, req *http.Request, out any) err
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		e := parseError(resp.StatusCode, data)
-		e.Service = t.String()
-		if resp.StatusCode == 401 || resp.StatusCode == 403 {
-			e.Source = c.credentialSource(t)
-		}
-		if loc := resp.Header.Get("Location"); resp.StatusCode < 400 && loc != "" {
-			e.Messages = append(e.Messages, "redirected to "+loc+" (check the Jira URL)")
-		}
-		return e
+		return c.responseError(t, resp, data)
 	}
 	var bad bool
 	switch {
@@ -493,6 +485,97 @@ func (c *Client) send(hc *http.Client, t target, req *http.Request, out any) err
 			t, req.Method, req.URL.Path, resp.StatusCode, strings.TrimSpace(ct), bodySummary(data, 200))
 	}
 	return nil
+}
+
+// responseError turns a non-2xx response and its (already read) body into an
+// *Error: parsed body, service, credential source on 401/403, and for a 3xx the
+// Location without its query string or fragment, since a signed redirect URL
+// carries a secret in its query.
+func (c *Client) responseError(t target, resp *http.Response, body []byte) *Error {
+	e := parseError(resp.StatusCode, body)
+	e.Service = t.String()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		e.Source = c.credentialSource(t)
+	}
+	if loc := resp.Header.Get("Location"); resp.StatusCode < 400 && loc != "" {
+		e.Messages = append(e.Messages, "redirected to "+hideQuery(loc)+" (check the Jira URL)")
+	}
+	return e
+}
+
+// hideQuery drops the query string, fragment and user info of a URL. An
+// unparsable value is cut at the first '?' or '#'.
+func hideQuery(loc string) string {
+	if u, err := url.Parse(loc); err == nil {
+		u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment, u.User = "", false, "", "", nil
+		return u.String()
+	}
+	if i := strings.IndexAny(loc, "?#"); i >= 0 {
+		return loc[:i]
+	}
+	return loc
+}
+
+// maxDownloadError caps how much of an error body Download reads.
+const maxDownloadError = 1 << 20
+
+// countWriter counts the bytes written through it.
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (cw *countWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.n += int64(n)
+	return n, err
+}
+
+// Download streams the body of a Jira GET to w and returns the byte count. Any
+// content type is accepted (the "2xx must be JSON" rule is Do's). It uses the
+// upload client: no total timeout, the shared response-header timeout, and no
+// redirects, so Authorization never leaves the configured host; a 3xx is an
+// error naming the Location without its query. Callers add redirect=false to
+// query themselves. An unsettled route is resolved as in Do; the retry happens
+// only when nothing has been written to w yet.
+func (c *Client) Download(path string, query url.Values, w io.Writer) (int64, error) {
+	cw := &countWriter{w: w}
+	attempt := func() error {
+		u := c.base(jiraTarget) + path
+		if len(query) > 0 {
+			u += "?" + query.Encode()
+		}
+		req, err := http.NewRequest("GET", u, nil)
+		if err != nil {
+			return err
+		}
+		if err := c.authorize(req, jiraTarget); err != nil {
+			return err
+		}
+		req.Header.Set("Accept", "*/*")
+		resp, err := c.uploadClient().Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadError))
+			if err != nil {
+				return err
+			}
+			return c.responseError(jiraTarget, resp, data)
+		}
+		_, err = io.Copy(cw, resp.Body)
+		return err
+	}
+	err := attempt()
+	err = c.settleRoute(err, func() error {
+		if cw.n > 0 {
+			return err
+		}
+		return attempt()
+	})
+	return cw.n, err
 }
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
