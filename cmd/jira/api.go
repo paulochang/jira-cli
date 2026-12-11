@@ -25,6 +25,10 @@ func cmdAPI(args []string) error {
 		return err
 	}
 	switch args[0] {
+	case "search":
+		return cmdAPISearch(args[1:])
+	case "describe":
+		return cmdAPIDescribe(args[1:])
 	case "get":
 		return cmdAPIGet(args[1:])
 	}
@@ -173,6 +177,9 @@ func cmdAPIGet(args []string) error {
 // the attachment content endpoint.
 func apiError(path string, err error) error {
 	var ce *client.Error
+	if errors.As(err, &ce) && ce.Status == 404 {
+		return fmt.Errorf("%w (find the endpoint with jira api search)", err)
+	}
 	if !errors.As(err, &ce) && strings.Contains(err.Error(), "response is not JSON") &&
 		strings.HasPrefix(path, "/rest/api/2/attachment/content/") {
 		return fmt.Errorf("%w (use jira attachment download ID)", err)

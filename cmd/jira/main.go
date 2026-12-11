@@ -42,6 +42,8 @@ Commands:
   tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
   tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (at least one of --hours, --comment, --account; dry run unless --apply)
   tempo delete ID [--force] [--apply]   (dry run unless --apply)
+  api search TERMS... [--method M] [--limit N]   (find a REST endpoint in the embedded OpenAPI index; offline)
+  api describe METHOD PATH   (parameters and body of an endpoint, and the jira command that wraps it; offline)
   api get PATH [--paginate] [--limit N] [--max-bytes N]   (GET any /rest/ path; pruned JSON, --raw verbatim; --limit needs --paginate)
 
 USER is me, an accountId, an email or a display name; reads accept a single partial name, writes (issue create --assignee, issue assign --user) need it exact; ambiguous is an error listing the candidates.

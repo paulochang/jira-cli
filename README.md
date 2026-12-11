@@ -49,6 +49,13 @@ jira api get "/rest/api/2/issue/ACM-1234/comment?maxResults=5"
 jira api get /rest/api/2/field --max-bytes 0
 ```
 
+To find an endpoint, search the index of Atlassian's OpenAPI specs built into the program (no network needed), then look at its parameters:
+
+```
+jira api search remote link
+jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
+```
+
 `jira help` lists every command, and `jira <command> -h` lists the flags of one command. Add `--json` to any command when a program needs exact values instead of a table.
 
 ## Safety
