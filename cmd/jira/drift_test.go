@@ -51,7 +51,7 @@ func skillText(t *testing.T) string {
 
 var (
 	flagTokenRe = regexp.MustCompile(`--[a-z][a-z-]*`)
-	helpFlagRe  = regexp.MustCompile(`(?m)^  -([A-Za-z][\w-]*)`)
+	helpFlagRe  = regexp.MustCompile(`(?m)^  --?([A-Za-z][\w-]*)`)
 	commonFlags = []string{"json", "raw", "insecure", "ca-file"} // newFlags adds these to every command
 	helpAliases = []string{"help", "-h", "--help", "--version"}
 	shortFlags  = map[string]string{"o": "output"} // short flag -> the long flag it aliases
@@ -256,8 +256,8 @@ func TestHelpAtEveryLevel(t *testing.T) {
 	}
 	for p := range in.usagePath {
 		for _, f := range []string{"-h", "--help"} {
-			if h := check(append(strings.Fields(p), f)...); !strings.Contains(h.out, "-json") {
-				t.Errorf("jira %s %s prints no flag help (no -json in %q)", p, f, h.out)
+			if h := check(append(strings.Fields(p), f)...); !strings.Contains(h.out, "--json") {
+				t.Errorf("jira %s %s prints no flag help (no --json in %q)", p, f, h.out)
 			}
 		}
 	}

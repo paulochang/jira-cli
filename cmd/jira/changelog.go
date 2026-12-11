@@ -146,7 +146,7 @@ func issueChangelog(args []string) error {
 	fs, c := newFlags("issue changelog")
 	var names multi
 	fs.Var(&names, "field", "only changes of this field, by name or id, case-insensitive (repeatable)")
-	limit := fs.Int("limit", 20, "max entries, newest first (0 = all)")
+	limit := fs.Int("limit", 20, "max entries, newest first (default 20, 0 = all)")
 	since := fs.String("since", "", "only entries from this day on, YYYY-MM-DD, in your time zone")
 	pos, err := parse(fs, args)
 	if err != nil {

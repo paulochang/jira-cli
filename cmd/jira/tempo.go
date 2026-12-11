@@ -35,7 +35,7 @@ func cmdTempo(args []string) error {
 	case "delete":
 		return tempoDelete(rest)
 	}
-	return usageError("tempo: expected subcommand list, day, period, accounts, log, edit or delete")
+	return unknownSub("tempo", args[0])
 }
 
 // who is the Tempo worker: the Jira accountId and the time zone of the

@@ -51,7 +51,7 @@ func cmdIssue(args []string) error {
 	case "changelog":
 		return issueChangelog(rest)
 	}
-	return usageError("unknown issue subcommand " + sub)
+	return unknownSub("issue", sub)
 }
 
 func issueList(args []string) error {
@@ -63,7 +63,10 @@ func issueList(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 || *jql == "" {
+	if len(pos) > 0 {
+		return usageError("issue list: unexpected argument " + pos[0])
+	}
+	if *jql == "" {
 		return usageError("issue list: --jql is required")
 	}
 	if *limit < 0 {
@@ -303,7 +306,10 @@ func issueCreate(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 || p.Project == "" || p.Type == "" || p.Summary == "" {
+	if len(pos) > 0 {
+		return usageError("issue create: unexpected argument " + pos[0])
+	}
+	if p.Project == "" || p.Type == "" || p.Summary == "" {
 		return usageError("issue create: --project, --type and --summary are required")
 	}
 	p.Labels = labels
@@ -355,7 +361,10 @@ func issueFields(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 || *project == "" {
+	if len(pos) > 0 {
+		return usageError("issue fields: unexpected argument " + pos[0])
+	}
+	if *project == "" {
 		return usageError("issue fields: --project is required")
 	}
 	cl, err := c.client()
@@ -420,7 +429,7 @@ func issueFields(args []string) error {
 func issueComment(args []string) error {
 	fs, c := newFlags("issue comment")
 	body := fs.String("body", "", "post this comment (wiki markup); without --body the command only lists comments")
-	limit := fs.Int("limit", 20, "newest comments to list (0 = all)")
+	limit := fs.Int("limit", 20, "newest comments to list (default 20, 0 = all)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -499,7 +508,7 @@ func issueComment(args []string) error {
 
 func issueTransition(args []string) error {
 	fs, c := newFlags("issue transition")
-	to := fs.String("to", "", "transition name or ID")
+	to := fs.String("to", "", "transition name or ID; without --to the transitions are listed")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err

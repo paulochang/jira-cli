@@ -23,7 +23,7 @@ Environment variables override the saved values when set and non-empty: `JIRA_UR
 - Auth is Basic `email:token` for Jira and a Bearer Tempo token for Tempo; the two never cross hosts.
 - Tempo's account on a worklog is the ACCOUNT-type work attribute, found at run time.
 - API errors print as `error: jira: HTTP <code>: <messages>` (`tempo:` for Tempo calls; exit 1); a 401 adds `unauthorized (check token/credentials)`, and a 401 or 403 ends with where the credential came from, e.g. `(token from JIRA_TOKEN in the environment, which overrides the keychain login saved by jira login)`, and `scope does not match` is explained above. When the source names `JIRA_TOKEN` (or `TEMPO_TOKEN`) from the environment, rerun the command without the injected variables so the saved login is used, and do not touch the token. A 200 that isn't JSON (proxy, wrong URL) reports `HTTP 200 but response is not JSON`.
-- Usage and flag errors print two lines, `error: <msg>` plus `run 'jira help' for usage` or `run 'jira <cmd> -h' for flags` (exit 2). Commands without arguments (`me`, `serverinfo`, `login`, `version`, `check`) reject extra positionals.
+- Usage and flag errors print two lines, `error: <msg>` plus `run 'jira <cmd> -h' for usage` or `for flags` (`jira help` when no command is known; exit 2). An unknown subcommand lists the valid ones. `-h` of a command prints its usage line, one line per flag and what it prints (`Columns:`, `JSON fields:`, the `more:` hint of a capped list), on stdout (exit 0; `jira help issue list` is the same as `jira issue list -h`). Commands without arguments (`me`, `serverinfo`, `login`, `version`, `check`) reject extra positionals.
 
 ## Known gaps
 

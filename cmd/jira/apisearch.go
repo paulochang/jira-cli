@@ -43,7 +43,7 @@ func cmdAPISearch(args []string) error {
 	var method string
 	var limit int
 	fs.StringVar(&method, "method", "", "only operations of this HTTP method")
-	fs.IntVar(&limit, "limit", defaultSearchLimit, "show at most N endpoints (0 = all)")
+	fs.IntVar(&limit, "limit", defaultSearchLimit, "show at most N endpoints (default 20, 0 = all)")
 	terms, err := parse(fs, args)
 	if err != nil {
 		return err

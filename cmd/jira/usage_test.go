@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"errors"
 	"flag"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -48,12 +47,24 @@ func TestExitCode(t *testing.T) {
 		{flagError{errors.New("boom"), "issue list"}, 2, "error: boom\nrun 'jira issue list -h' for flags\n"},
 		{errors.New("x"), 1, "error: x\n"},
 	}
+	currentCmd = ""
 	for _, tc := range cases {
 		var b bytes.Buffer
 		if code := exitCode(tc.err, &b); code != tc.code || b.String() != tc.wants {
 			t.Errorf("%v: code=%d out=%q", tc.err, code, b.String())
 		}
 	}
+	// A usage error names the help of the command that was parsed last, or of the group.
+	currentCmd = "issue list"
+	var hb bytes.Buffer
+	if exitCode(usageError("bad"), &hb) != 2 || hb.String() != "error: bad\nrun 'jira issue list -h' for usage\n" {
+		t.Errorf("usage error after parsing issue list: %q", hb.String())
+	}
+	hb.Reset()
+	if exitCode(usageHint{usageError("bad"), "issue"}, &hb) != 2 || hb.String() != "error: bad\nrun 'jira issue -h' for usage\n" {
+		t.Errorf("usage hint for a group: %q", hb.String())
+	}
+	currentCmd = ""
 	var b bytes.Buffer
 	if exitCode(run(nil), &b) != 2 || b.String() != usage {
 		t.Errorf("bare jira: %q", b.String())
@@ -71,9 +82,32 @@ func runErrors(t *testing.T, args ...string) (int, string) {
 	return exitCode(err, stderr), b.String()
 }
 
+// runStreams runs args and returns the exit code, stdout and stderr.
+func runStreams(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var b bytes.Buffer
+	old := stderr
+	stderr = &b
+	defer func() { stderr = old }()
+	out, _, err := runCLI(t, nil, args...)
+	code := exitCode(err, stderr)
+	return code, out, b.String()
+}
+
+// runErrors' sibling for help: requested help is stdout with exit 0 and an
+// empty stderr; help after a usage error is stderr with exit 2 and empty stdout.
+func runHelp(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	code, out, errOut := runStreams(t, args...)
+	if (code == 0 && errOut != "") || (code != 0 && out != "") {
+		t.Errorf("%v: exit %d, stdout %q, stderr %q: help is on the wrong stream", args, code, out, errOut)
+	}
+	return code, out + errOut
+}
+
 func TestErrorOutputIsShort(t *testing.T) {
 	code, out := runErrors(t, "issue", "view")
-	if code != 2 || len(out) > 150 || strings.Count(out, "error:") != 1 || !strings.HasSuffix(out, "run 'jira help' for usage\n") {
+	if code != 2 || len(out) > 150 || strings.Count(out, "error:") != 1 || !strings.HasSuffix(out, "run 'jira issue view -h' for usage\n") {
 		t.Errorf("issue view: code=%d out=%q", code, out)
 	}
 	code, out = runErrors(t, "issue", "list", "--limt", "5")
@@ -83,16 +117,12 @@ func TestErrorOutputIsShort(t *testing.T) {
 }
 
 func TestHelpFlagListsFlags(t *testing.T) {
-	var b bytes.Buffer
-	old := stderr
-	stderr = &b
-	defer func() { stderr = old }()
-	_, _, err := runCLI(t, nil, "issue", "list", "-h")
-	if code := exitCode(err, io.Discard); code != 0 {
+	code, out := runHelp(t, "issue", "list", "-h")
+	if code != 0 {
 		t.Errorf("exit = %d", code)
 	}
-	if !strings.Contains(b.String(), "-jql") || !strings.Contains(b.String(), "-limit") {
-		t.Errorf("-h output = %q", b.String())
+	if !strings.Contains(out, "--jql") || !strings.Contains(out, "--limit") {
+		t.Errorf("-h output = %q", out)
 	}
 }
 
@@ -132,7 +162,7 @@ func TestGroupHelpListsSubcommands(t *testing.T) {
 		{[]string{"sprint"}, 2, []string{"  sprint list "}},
 	}
 	for _, tc := range cases {
-		code, out := runErrors(t, tc.args...)
+		code, out := runHelp(t, tc.args...)
 		if code != tc.code || strings.Contains(out, "error:") {
 			t.Errorf("%v: code=%d out=%q", tc.args, code, out)
 		}
@@ -146,7 +176,7 @@ func TestGroupHelpListsSubcommands(t *testing.T) {
 		}
 	}
 	// A subcommand's own -h still prints its flags.
-	if code, out := runErrors(t, "tempo", "log", "-h"); code != 0 || !strings.Contains(out, "-apply") {
+	if code, out := runHelp(t, "tempo", "log", "-h"); code != 0 || !strings.Contains(out, "--apply") {
 		t.Errorf("tempo log -h: code=%d out=%q", code, out)
 	}
 	if code, out := runErrors(t, "issue", "nope"); code != 2 || !strings.Contains(out, "unknown issue subcommand nope") {
