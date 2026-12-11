@@ -985,32 +985,145 @@ func TestDownloadStreamsBytes(t *testing.T) {
 	}
 }
 
-func TestDownloadRedirectHidesQueryAndIsNotFollowed(t *testing.T) {
-	var target string
-	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
-		w.Header().Set("Location", target)
-		w.WriteHeader(303)
-	})
-	otherHits := 0
-	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		otherHits++
+// redirSrv starts a loopback server (its own port, hence its own origin) and
+// records the Authorization header of each request.
+func redirSrv(t *testing.T, h func(w http.ResponseWriter, r *http.Request)) (*httptest.Server, *[]string) {
+	t.Helper()
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = append(auth, r.Header.Get("Authorization"))
+		h(w, r)
 	}))
-	t.Cleanup(second.Close)
-	target = second.URL + "/media/abc?token=SECRET&x=1#frag"
+	t.Cleanup(srv.Close)
+	return srv, &auth
+}
+
+func newDownloader(t *testing.T, url string) *client.Client {
+	t.Helper()
+	c, err := client.New(&config.Config{URL: url, APIURL: url, Email: "me@example.com", Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestDownloadFollowsRedirectWithoutCredentialsToOtherOrigin(t *testing.T) {
+	media, mediaAuth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "token=secret" || r.Header.Get("Accept") != "*/*" {
+			t.Errorf("media request: %s accept %q", r.URL, r.Header.Get("Accept"))
+		}
+		w.Write([]byte("file-bytes"))
+	})
+	jira, jiraAuth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, media.URL+"/m/1?token=secret", 302)
+	})
+	c := newDownloader(t, jira.URL)
 	var buf strings.Builder
-	n, err := c.Download("/rest/api/2/attachment/content/1", nil, &buf)
-	if err == nil || n != 0 || buf.Len() != 0 {
+	n, err := c.Download("/rest/api/2/attachment/content/1", url.Values{"redirect": {"false"}}, &buf)
+	if err != nil || n != 10 || buf.String() != "file-bytes" {
+		t.Fatalf("n=%d err=%v body=%q", n, err, buf.String())
+	}
+	if len(*jiraAuth) != 1 || !strings.HasPrefix((*jiraAuth)[0], "Basic ") {
+		t.Errorf("jira auth: %q", *jiraAuth)
+	}
+	if len(*mediaAuth) != 1 || (*mediaAuth)[0] != "" {
+		t.Errorf("media auth: %q", *mediaAuth)
+	}
+}
+
+func TestDownloadSameOriginRedirectKeepsCredentials(t *testing.T) {
+	jira, auth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/next" {
+			w.Write([]byte("ok"))
+			return
+		}
+		w.Header().Set("Location", "/next")
+		w.WriteHeader(307)
+	})
+	c := newDownloader(t, jira.URL)
+	var buf strings.Builder
+	n, err := c.Download("/start", nil, &buf)
+	if err != nil || n != 2 || buf.String() != "ok" {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
+	if len(*auth) != 2 || !strings.HasPrefix((*auth)[1], "Basic ") {
+		t.Errorf("auth: %q", *auth)
+	}
+}
+
+func TestDownloadTooManyRedirects(t *testing.T) {
+	hits := 0
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Location", fmt.Sprintf("/hop%d?token=secret", hits))
+		w.WriteHeader(302)
+	})
+	c := newDownloader(t, jira.URL)
+	n, err := c.Download("/start", nil, io.Discard)
+	if err == nil || n != 0 || !strings.Contains(err.Error(), "too many redirects") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if hits != 6 {
+		t.Errorf("hits = %d, want 6 (the first request plus 5 redirects)", hits)
+	}
+}
+
+func TestDownloadForeignErrorNamesHostHidesQueryAndKeepsRoute(t *testing.T) {
+	for _, status := range []int{401, 403} {
+		media, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			w.Write([]byte(`{"message":"denied"}`))
+		})
+		tenant := 0
+		var jiraURL string
+		jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/_edge/") {
+				tenant++
+				return
+			}
+			http.Redirect(w, r, media.URL+"/m/1?token=secret", 302)
+		})
+		jiraURL = jira.URL
+		// No api_url: the route is unsettled, as on a first run.
+		c, err := client.New(&config.Config{URL: jiraURL, Email: "me@example.com", Token: "tok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard)
+		host := strings.TrimPrefix(media.URL, "http://")
+		var je *client.Error
+		if !errors.As(err, &je) || je.Status != status || !strings.Contains(err.Error(), "from "+host) || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "check token") || je.Source != "" {
+			t.Fatalf("status %d: err = %v", status, err)
+		}
+		if tenant != 0 || c.JiraBase() != jiraURL {
+			t.Errorf("status %d: tenant lookups %d, base %q", status, tenant, c.JiraBase())
+		}
+	}
+}
+
+func TestDownloadRefusesBadRedirectTargets(t *testing.T) {
+	for _, loc := range []string{"ftp://files.example/x?token=secret", "http://example.com/x?token=secret", "//example.com/x"} {
+		jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(302)
+		})
+		c := newDownloader(t, jira.URL)
+		n, err := c.Download("/start", nil, io.Discard)
+		if err == nil || n != 0 || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "refusing redirect") {
+			t.Errorf("%s: n=%d err=%v", loc, n, err)
+		}
+	}
+}
+
+func TestDownloadUnfollowableRedirectStaysError(t *testing.T) {
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(304)
+	})
+	c := newDownloader(t, jira.URL)
+	_, err := c.Download("/start", nil, io.Discard)
 	var je *client.Error
-	if !errors.As(err, &je) || je.Status != 303 {
+	if !errors.As(err, &je) || je.Status != 304 {
 		t.Fatalf("err = %v", err)
-	}
-	if !strings.Contains(err.Error(), second.URL+"/media/abc") || strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "frag") {
-		t.Errorf("error = %v", err)
-	}
-	if len(*reqs) != 1 || otherHits != 0 {
-		t.Errorf("requests: first %d, other %d", len(*reqs), otherHits)
 	}
 }
 
@@ -1079,5 +1192,26 @@ func TestSendRedirectHidesQuery(t *testing.T) {
 	err := c.AddComment("K-1", "hi")
 	if err == nil || !strings.Contains(err.Error(), "redirected to https://files.example/a/b ") || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDownloadSameOriginRedirectErrorKeepsCredentialHint(t *testing.T) {
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/next" {
+			http.Redirect(w, r, "/next", 302)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(401)
+		w.Write([]byte(`{"errorMessages":["nope"]}`))
+	})
+	c := newDownloader(t, jira.URL)
+	_, err := c.Download("/rest/api/2/attachment/content/1", nil, io.Discard)
+	var e *client.Error
+	if !errors.As(err, &e) || e.Status != 401 {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(e.Service, "download from") || strings.Contains(err.Error(), "no Jira credentials were sent") {
+		t.Errorf("same-origin 401 treated as foreign: %v", err)
 	}
 }

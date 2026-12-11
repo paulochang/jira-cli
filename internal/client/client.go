@@ -80,6 +80,9 @@ type Error struct {
 	// Source says where the rejected credential came from, e.g. "token from
 	// the keychain". Set on 401 and 403 only; never a value, length or prefix.
 	Source string
+	// foreign marks an error from a host a download was redirected to: it says
+	// nothing about the Jira route, so settleRoute ignores it.
+	foreign bool
 }
 
 func (e *Error) Error() string {
@@ -205,7 +208,8 @@ func New(cfg *config.Config) (*Client, error) {
 	// Bounds the wait for the response, not the request body, so it is safe for uploads.
 	tr.ResponseHeaderTimeout = 60 * time.Second
 	// Following a 301/302/303 would replay a POST/PUT as a bodyless GET
-	// and report success, so surface redirects as errors instead.
+	// and report success, so Do, Upload and DoTempo surface redirects as
+	// errors. Download (GET only) follows them itself, under its own rules.
 	c := &Client{
 		BaseURL:    cfg.URL,
 		Email:      cfg.Email,
@@ -345,6 +349,9 @@ func (c *Client) settleRoute(err error, retry func() error) error {
 		return err
 	}
 	var e *Error
+	if errors.As(err, &e) && e.foreign {
+		return err // a redirect target's answer says nothing about the route
+	}
 	if !errors.As(err, &e) || e.Status != 401 {
 		// Settle only on a definite answer: success, or a client error that is
 		// not transient. 5xx, 408, 429 and network errors say nothing about the route.
@@ -531,42 +538,115 @@ func (cw *countWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// maxRedirects is how many redirects Download follows before giving up.
+const maxRedirects = 5
+
+// maxRedirectBody caps how much of a followed redirect's body is drained.
+const maxRedirectBody = 64 << 10
+
+// followable reports whether Download follows a redirect with this status.
+func followable(status int) bool {
+	switch status {
+	case 301, 302, 303, 307, 308:
+		return true
+	}
+	return false
+}
+
+// redirectTargetOK is the scheme rule for a redirect target: https, or http
+// only on a loopback host (as config.CheckURL), so tests can use httptest.
+func redirectTargetOK(u *url.URL) bool {
+	if u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	h := u.Hostname()
+	return u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1")
+}
+
 // Download streams the body of a Jira GET to w and returns the byte count. Any
 // content type is accepted (the "2xx must be JSON" rule is Do's). It uses the
-// upload client: no total timeout, the shared response-header timeout, and no
-// redirects, so Authorization never leaves the configured host; a 3xx is an
-// error naming the Location without its query. Callers add redirect=false to
-// query themselves. An unsettled route is resolved as in Do; the retry happens
+// upload client: no total timeout and the shared response-header timeout.
+// Callers add redirect=false to query themselves, which makes Jira answer 200
+// with the bytes; if Jira redirects anyway (e.g. to the media service with a
+// signed URL), Download follows 301, 302, 303, 307 and 308 itself, building
+// each request anew: at most 5 redirects, only to https (http only on
+// loopback), and Authorization only to the configured Jira origin, so a signed
+// URL's host never sees the credentials. Errors name a redirect target without
+// its query string. An unsettled route is resolved as in Do; the retry happens
 // only when nothing has been written to w yet.
 func (c *Client) Download(path string, query url.Values, w io.Writer) (int64, error) {
 	cw := &countWriter{w: w}
 	attempt := func() error {
-		u := c.base(jiraTarget) + path
+		base := c.base(jiraTarget)
+		u := base + path
 		if len(query) > 0 {
 			u += "?" + query.Encode()
 		}
-		req, err := http.NewRequest("GET", u, nil)
+		cur, err := url.Parse(u)
 		if err != nil {
 			return err
 		}
-		if err := c.authorize(req, jiraTarget); err != nil {
-			return err
-		}
-		req.Header.Set("Accept", "*/*")
-		resp, err := c.uploadClient().Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadError))
+		for hop := 0; ; hop++ {
+			req, err := http.NewRequest("GET", cur.String(), nil)
 			if err != nil {
 				return err
 			}
-			return c.responseError(jiraTarget, resp, data)
+			// Only the configured Jira origin gets the credentials.
+			if config.SameServer(base, cur.String()) {
+				if err := c.authorize(req, jiraTarget); err != nil {
+					return err
+				}
+			}
+			req.Header.Set("Accept", "*/*")
+			resp, err := c.uploadClient().Do(req)
+			if err != nil {
+				return err
+			}
+			if followable(resp.StatusCode) && resp.Header.Get("Location") != "" {
+				loc := resp.Header.Get("Location")
+				io.Copy(io.Discard, io.LimitReader(resp.Body, maxRedirectBody))
+				resp.Body.Close()
+				if hop >= maxRedirects {
+					return fmt.Errorf("download: too many redirects (last to %s)", hideQuery(loc))
+				}
+				next, err := cur.Parse(loc)
+				if err != nil {
+					return fmt.Errorf("download: bad redirect to %s", hideQuery(loc))
+				}
+				if !redirectTargetOK(next) {
+					return fmt.Errorf("download: refusing redirect to %s (https required)", hideQuery(next.String()))
+				}
+				cur = next
+				continue
+			}
+			err = func() error {
+				defer resp.Body.Close()
+				if resp.StatusCode >= 300 {
+					data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadError))
+					if err != nil {
+						return err
+					}
+					e := c.responseError(jiraTarget, resp, data)
+					if !config.SameServer(base, cur.String()) {
+						// Not the Jira origin's answer: no credentials were sent, so
+						// no credentials hint, and it says nothing about the route.
+						e.foreign = true
+						e.Source = ""
+						e.Service = "jira download from " + cur.Host
+						if resp.StatusCode == 401 {
+							e.Messages = []string{"unauthorized by the redirect target (no Jira credentials were sent to it)"}
+						}
+					}
+					return e
+				}
+				_, err := io.Copy(cw, resp.Body)
+				return err
+			}()
+			return err
 		}
-		_, err = io.Copy(cw, resp.Body)
-		return err
 	}
 	err := attempt()
 	err = c.settleRoute(err, func() error {
