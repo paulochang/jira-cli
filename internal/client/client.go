@@ -209,7 +209,8 @@ func New(cfg *config.Config) (*Client, error) {
 	tr.ResponseHeaderTimeout = 60 * time.Second
 	// Following a 301/302/303 would replay a POST/PUT as a bodyless GET
 	// and report success, so Do, Upload and DoTempo surface redirects as
-	// errors. Download (GET only) follows them itself, under its own rules.
+	// errors. Download (GET only) reports them as *RedirectError, or follows them
+	// itself when asked, under its own rules.
 	c := &Client{
 		BaseURL:    cfg.URL,
 		Email:      cfg.Email,
@@ -566,18 +567,34 @@ func redirectTargetOK(u *url.URL) bool {
 	return u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1")
 }
 
+// RedirectError is what Download returns when Jira answers a followable
+// redirect and follow is false. Nothing was requested from the target.
+type RedirectError struct {
+	Status   int
+	Method   string
+	Path     string // request path, without query
+	Location string // absolute, query and fragment already removed
+}
+
+func (e *RedirectError) Error() string {
+	return fmt.Sprintf("jira: %s %s: redirected (HTTP %d) to %s", e.Method, e.Path, e.Status, e.Location)
+}
+
 // Download streams the body of a Jira GET to w and returns the byte count. Any
 // content type is accepted (the "2xx must be JSON" rule is Do's). It uses the
 // upload client: no total timeout and the shared response-header timeout.
 // Callers add redirect=false to query themselves, which makes Jira answer 200
-// with the bytes; if Jira redirects anyway (e.g. to the media service with a
-// signed URL), Download follows 301, 302, 303, 307 and 308 itself, building
-// each request anew: at most 5 redirects, only to https (http only on
-// loopback), and Authorization only to the configured Jira origin, so a signed
-// URL's host never sees the credentials. Errors name a redirect target without
-// its query string. An unsettled route is resolved as in Do; the retry happens
-// only when nothing has been written to w yet.
-func (c *Client) Download(path string, query url.Values, w io.Writer) (int64, error) {
+// with the bytes. If Jira redirects anyway (301, 302, 303, 307, 308 with a
+// Location; e.g. to the media service with a signed URL) and follow is false,
+// the result is a *RedirectError whose Location has no query, and nothing is
+// written or requested. With follow, Download follows it itself, building each
+// request anew: at most 5 redirects, only to https (http only on loopback),
+// and Authorization only to the configured Jira origin, so a signed URL's host
+// never sees the credentials. Errors name a redirect target without its query
+// string. An unsettled route is resolved as in Do (a RedirectError neither
+// settles it nor triggers the fallback); the retry happens only when nothing
+// has been written to w yet.
+func (c *Client) Download(path string, query url.Values, w io.Writer, follow bool) (int64, error) {
 	cw := &countWriter{w: w}
 	attempt := func() error {
 		base := c.base(jiraTarget)
@@ -609,6 +626,13 @@ func (c *Client) Download(path string, query url.Values, w io.Writer) (int64, er
 				loc := resp.Header.Get("Location")
 				io.Copy(io.Discard, io.LimitReader(resp.Body, maxRedirectBody))
 				resp.Body.Close()
+				if !follow {
+					shown := loc
+					if next, err := cur.Parse(loc); err == nil {
+						shown = next.String()
+					}
+					return &RedirectError{Status: resp.StatusCode, Method: "GET", Path: req.URL.Path, Location: hideQuery(shown)}
+				}
 				if hop >= maxRedirects {
 					return fmt.Errorf("download: too many redirects (last to %s)", hideQuery(loc))
 				}

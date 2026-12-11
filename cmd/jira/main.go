@@ -32,8 +32,8 @@ Commands:
   issue assign KEY --user USER | --unassign
   issue attach KEY FILE
   issue attachments KEY [--name GLOB]... [--type T]... [--limit N]   (files attached to an issue, newest first; the same filters as attachment download)
-  attachment download ID... [--dir DIR | -o|--output FILE|DIR|-] [--force] [--dry-run]   (-o: one ID only; - writes to stdout; --dry-run prints the plan and downloads nothing)
-  attachment download --issue KEY [--name GLOB]... [--type T]... [--dir DIR] [--force] [--dry-run]   (every attachment of the issue, or the filtered ones; plans and checks everything before any download)
+  attachment download ID... [--dir DIR | -o|--output FILE|DIR|-] [--force] [--dry-run] [--follow-redirects]   (-o: one ID only; - writes to stdout; --dry-run prints the plan and downloads nothing)
+  attachment download --issue KEY [--name GLOB]... [--type T]... [--dir DIR] [--force] [--dry-run] [--follow-redirects]   (every attachment of the issue, or the filtered ones; plans and checks everything before any download)
   issue changelog KEY [--field F]... [--limit N] [--since D]   (field changes, newest 20 entries, printed oldest to newest; --since D is YYYY-MM-DD in your time zone)
   project list [--lead] [--limit N (default 50, 0 = all)]
   board list [--name S] [--project KEY] [--limit N (default 50, 0 = all)]

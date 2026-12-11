@@ -386,6 +386,7 @@ func attachmentDownload(args []string) error {
 	fs.StringVar(&output, "o", "", "same as --output")
 	force := fs.Bool("force", false, "overwrite existing files; with -o -, allow binary data to a terminal")
 	dry := fs.Bool("dry-run", false, "print the plan (same metadata requests, no download)")
+	follow := fs.Bool("follow-redirects", false, "follow a redirect Jira answers (https only; credentials go only to the Jira site)")
 	ids, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -571,13 +572,17 @@ func attachmentDownload(args []string) error {
 		for _, it := range items[i:] {
 			rest = append(rest, it.att.ID)
 		}
+		var re *client.RedirectError
+		if errors.As(err, &re) {
+			err = fmt.Errorf("Jira redirected the download to %s; rerun with --follow-redirects to follow it (credentials are sent only to the Jira site)", re.Location)
+		}
 		return fmt.Errorf("attachment %s %s: %w; not downloaded: %s", items[i].att.ID, shown(items[i].att.Name), err, strings.Join(rest, ", "))
 	}
 	for i, it := range items {
 		q := url.Values{"redirect": {"false"}}
 		p := "/rest/api/2/attachment/content/" + url.PathEscape(it.att.ID)
 		if it.dest == "" {
-			n, err := cl.Download(p, q, os.Stdout)
+			n, err := cl.Download(p, q, os.Stdout, *follow)
 			if err != nil {
 				return fail(i, err)
 			}
@@ -587,7 +592,7 @@ func attachmentDownload(args []string) error {
 			fmt.Fprintf(stderr, "saved %s (%s) to stdout\n", shown(it.att.Name), sizeOf(it.att))
 			return nil
 		}
-		err := writeAtomic(it.dest, it.att.Size, *force, func(w io.Writer) (int64, error) { return cl.Download(p, q, w) })
+		err := writeAtomic(it.dest, it.att.Size, *force, func(w io.Writer) (int64, error) { return cl.Download(p, q, w, *follow) })
 		if err != nil {
 			return fail(i, err)
 		}

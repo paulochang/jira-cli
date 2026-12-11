@@ -6,6 +6,7 @@ import (
 	"flag"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -673,4 +674,63 @@ func TestWriteAtomicLinkFallback(t *testing.T) {
 		t.Errorf("size mismatch must leave dst alone: %v", err)
 	}
 	noParts(t, dir)
+}
+
+// redirectingFake answers the content request with a 302 to target.
+func redirectingFake(t *testing.T, target func() string) func(call, http.ResponseWriter) {
+	inner := attFake(t, threeAtts, nil)
+	return func(c call, w http.ResponseWriter) {
+		if strings.HasPrefix(c.Path, "/rest/api/2/attachment/content/") {
+			w.Header().Set("Location", target())
+			w.WriteHeader(302)
+			return
+		}
+		inner(c, w)
+	}
+}
+
+func TestDownloadRedirectIsReportedByDefault(t *testing.T) {
+	dir := t.TempDir()
+	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the redirect target was requested: %s", r.URL)
+	}))
+	t.Cleanup(media.Close)
+	h := redirectingFake(t, func() string { return media.URL + "/file/abc/binary?token=secret" })
+	out, errOut, _, code := runAtt(t, h, "attachment", "download", "101", "--dir", dir)
+	if code != 1 || out != "" {
+		t.Errorf("code %d, out %q", code, out)
+	}
+	for _, want := range []string{"attachment 101", "Jira redirected the download to " + media.URL + "/file/abc/binary;", "--follow-redirects"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("stderr lacks %q: %q", want, errOut)
+		}
+	}
+	if strings.Contains(errOut, "secret") {
+		t.Errorf("secret in stderr: %q", errOut)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, "*")); len(m) != 0 {
+		t.Errorf("files left: %v", m)
+	}
+	noParts(t, dir)
+}
+
+func TestDownloadFollowRedirects(t *testing.T) {
+	dir := t.TempDir()
+	var mediaAuth []string
+	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mediaAuth = append(mediaAuth, r.Header.Get("Authorization"))
+		w.Write([]byte("x,y\n"))
+	}))
+	t.Cleanup(media.Close)
+	h := redirectingFake(t, func() string { return media.URL + "/file/abc/binary?token=secret" })
+	out, errOut, _, code := runAtt(t, h, "attachment", "download", "101", "--dir", dir, "--follow-redirects")
+	if code != 0 || out != "saved Page.csv (4B) to "+dir+"/Page.csv" {
+		t.Fatalf("code %d, out %q, stderr %q", code, out, errOut)
+	}
+	if slurp(t, filepath.Join(dir, "Page.csv")) != "x,y\n" {
+		t.Error("wrong content")
+	}
+	if len(mediaAuth) != 1 || mediaAuth[0] != "" {
+		t.Errorf("media auth: %q", mediaAuth)
+	}
 }

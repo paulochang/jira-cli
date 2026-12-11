@@ -968,7 +968,7 @@ func TestDownloadStreamsBytes(t *testing.T) {
 	})
 	var buf strings.Builder
 	q := url.Values{"redirect": {"false"}}
-	n, err := c.Download("/rest/api/2/attachment/content/90001", q, &buf)
+	n, err := c.Download("/rest/api/2/attachment/content/90001", q, &buf, true)
 	if err != nil || n != 6 || buf.String() != "\x00\x01\x02ab\xff" {
 		t.Fatalf("n=%d err=%v body=%q", n, err, buf.String())
 	}
@@ -1019,7 +1019,7 @@ func TestDownloadFollowsRedirectWithoutCredentialsToOtherOrigin(t *testing.T) {
 	})
 	c := newDownloader(t, jira.URL)
 	var buf strings.Builder
-	n, err := c.Download("/rest/api/2/attachment/content/1", url.Values{"redirect": {"false"}}, &buf)
+	n, err := c.Download("/rest/api/2/attachment/content/1", url.Values{"redirect": {"false"}}, &buf, true)
 	if err != nil || n != 10 || buf.String() != "file-bytes" {
 		t.Fatalf("n=%d err=%v body=%q", n, err, buf.String())
 	}
@@ -1042,7 +1042,7 @@ func TestDownloadSameOriginRedirectKeepsCredentials(t *testing.T) {
 	})
 	c := newDownloader(t, jira.URL)
 	var buf strings.Builder
-	n, err := c.Download("/start", nil, &buf)
+	n, err := c.Download("/start", nil, &buf, true)
 	if err != nil || n != 2 || buf.String() != "ok" {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -1059,7 +1059,7 @@ func TestDownloadTooManyRedirects(t *testing.T) {
 		w.WriteHeader(302)
 	})
 	c := newDownloader(t, jira.URL)
-	n, err := c.Download("/start", nil, io.Discard)
+	n, err := c.Download("/start", nil, io.Discard, true)
 	if err == nil || n != 0 || !strings.Contains(err.Error(), "too many redirects") || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("n=%d err=%v", n, err)
 	}
@@ -1089,7 +1089,7 @@ func TestDownloadForeignErrorNamesHostHidesQueryAndKeepsRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard)
+		_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard, true)
 		host := strings.TrimPrefix(media.URL, "http://")
 		var je *client.Error
 		if !errors.As(err, &je) || je.Status != status || !strings.Contains(err.Error(), "from "+host) || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "check token") || je.Source != "" {
@@ -1108,7 +1108,7 @@ func TestDownloadRefusesBadRedirectTargets(t *testing.T) {
 			w.WriteHeader(302)
 		})
 		c := newDownloader(t, jira.URL)
-		n, err := c.Download("/start", nil, io.Discard)
+		n, err := c.Download("/start", nil, io.Discard, true)
 		if err == nil || n != 0 || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "refusing redirect") {
 			t.Errorf("%s: n=%d err=%v", loc, n, err)
 		}
@@ -1120,7 +1120,7 @@ func TestDownloadUnfollowableRedirectStaysError(t *testing.T) {
 		w.WriteHeader(304)
 	})
 	c := newDownloader(t, jira.URL)
-	_, err := c.Download("/start", nil, io.Discard)
+	_, err := c.Download("/start", nil, io.Discard, true)
 	var je *client.Error
 	if !errors.As(err, &je) || je.Status != 304 {
 		t.Fatalf("err = %v", err)
@@ -1133,7 +1133,7 @@ func TestDownloadErrorBody(t *testing.T) {
 		w.Write([]byte(`{"errorMessages":["Attachment not found"],"errors":{}}`))
 	})
 	var buf strings.Builder
-	n, err := c.Download("/rest/api/2/attachment/content/9", nil, &buf)
+	n, err := c.Download("/rest/api/2/attachment/content/9", nil, &buf, true)
 	var je *client.Error
 	if !errors.As(err, &je) || je.Status != 404 || !strings.Contains(err.Error(), "Attachment not found") || n != 0 {
 		t.Fatalf("n=%d err=%v", n, err)
@@ -1145,7 +1145,7 @@ func TestDownloadErrorBodyIsCapped(t *testing.T) {
 		w.WriteHeader(500)
 		w.Write([]byte(strings.Repeat("x", 3<<20)))
 	})
-	_, err := c.Download("/x", nil, io.Discard)
+	_, err := c.Download("/x", nil, io.Discard, true)
 	var je *client.Error
 	if !errors.As(err, &je) || len(je.Raw) != 1<<20 {
 		t.Fatalf("raw len = %d, err %v", len(je.Raw), err)
@@ -1163,7 +1163,7 @@ func TestDownloadKeepsGatewayPrefixAndSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard)
+	_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard, true)
 	if path != "/ex/jira/CLOUD/rest/api/2/attachment/content/1" {
 		t.Errorf("path = %q", path)
 	}
@@ -1206,12 +1206,50 @@ func TestDownloadSameOriginRedirectErrorKeepsCredentialHint(t *testing.T) {
 		w.Write([]byte(`{"errorMessages":["nope"]}`))
 	})
 	c := newDownloader(t, jira.URL)
-	_, err := c.Download("/rest/api/2/attachment/content/1", nil, io.Discard)
+	_, err := c.Download("/rest/api/2/attachment/content/1", nil, io.Discard, true)
 	var e *client.Error
 	if !errors.As(err, &e) || e.Status != 401 {
 		t.Fatalf("err = %v", err)
 	}
 	if strings.Contains(e.Service, "download from") || strings.Contains(err.Error(), "no Jira credentials were sent") {
 		t.Errorf("same-origin 401 treated as foreign: %v", err)
+	}
+}
+
+func TestDownloadRedirectIsReportedWithoutFollow(t *testing.T) {
+	media, mediaAuth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("file-bytes"))
+	})
+	tenant := 0
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/_edge/") {
+			tenant++
+			return
+		}
+		http.Redirect(w, r, media.URL+"/m/1?token=secret#f", 302)
+	})
+	// No api_url: the route is unsettled.
+	c, err := client.New(&config.Config{URL: jira.URL, Email: "me@example.com", Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	n, err := c.Download("/rest/api/2/attachment/content/10001", url.Values{"redirect": {"false"}}, &buf, false)
+	var re *client.RedirectError
+	if !errors.As(err, &re) || re.Status != 302 || re.Location != media.URL+"/m/1" {
+		t.Fatalf("err = %#v", err)
+	}
+	want := "jira: GET /rest/api/2/attachment/content/10001: redirected (HTTP 302) to " + media.URL + "/m/1"
+	if err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
+	}
+	if strings.Contains(err.Error(), "secret") || n != 0 || buf.Len() != 0 {
+		t.Errorf("n=%d buf=%q err=%v", n, buf.String(), err)
+	}
+	if len(*mediaAuth) != 0 {
+		t.Errorf("the target got %d requests", len(*mediaAuth))
+	}
+	if tenant != 0 || c.JiraBase() != jira.URL {
+		t.Errorf("tenant lookups %d, base %q", tenant, c.JiraBase())
 	}
 }
