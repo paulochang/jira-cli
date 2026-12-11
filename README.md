@@ -139,7 +139,7 @@ The tests never contact a real Jira. They use local fake servers, and any new te
 
 To run against the real site, set the environment variables `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` (and `TEMPO_TOKEN` for Tempo), for example `export JIRA_URL=https://example.atlassian.net`, or run `jira login` once. The tool never reads a `.env` file itself.
 
-Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh VERSION` produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so use a new `VERSION` whenever `skill/jira-cli/SKILL.md` changes.
+Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh VERSION` produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so use a new `VERSION` whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes.
 
 ## How the code is laid out
 
@@ -148,7 +148,7 @@ Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh
 - `internal/apispec` holds the embedded index of Atlassian's OpenAPI specs behind `api search` and `api describe`.
 - `internal/config` loads settings from the config file and environment variables, and stores tokens in the macOS keychain.
 - `macos` has the Jira Setup app, a single SwiftUI file.
-- `skill/jira-cli` is the source of the Claude skill.
+- `skill/jira-cli` is the source of the Claude skill: `SKILL.md` plus `references/` with the detail it loads on demand.
 - `scripts` has the packaging script.
 - `testdata/cloud` holds sanitised Jira and Tempo responses used by the tests.
 

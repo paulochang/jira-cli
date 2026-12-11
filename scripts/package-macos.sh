@@ -113,7 +113,7 @@ echo "==> building the Claude Code plugin"
 MKT="$BUILD/root/usr/local/share/jira-cli/claude-plugin"
 PLUGIN="$MKT/plugins/jira-cli"
 mkdir -p "$MKT/.claude-plugin" "$PLUGIN/.claude-plugin" "$PLUGIN/skills/jira-cli"
-cp skill/jira-cli/SKILL.md "$PLUGIN/skills/jira-cli/SKILL.md"
+cp -R skill/jira-cli/. "$PLUGIN/skills/jira-cli/" # SKILL.md plus references/
 DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on Jira Cloud (example.atlassian.net)."
 cat >"$MKT/.claude-plugin/marketplace.json" <<EOF
 {
