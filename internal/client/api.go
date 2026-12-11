@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -199,7 +200,7 @@ func describeTransitions(ts []Transition, withTo bool) string {
 
 // Projects lists visible projects (limit <= 0 means all) through the paged
 // project/search endpoint; withLead adds the lead via expand=lead.
-func (c *Client) Projects(withLead bool, limit int) ([]map[string]any, error) {
+func (c *Client) Projects(withLead bool, limit int) ([]map[string]any, PageInfo, error) {
 	q := url.Values{}
 	if withLead {
 		q.Set("expand", "lead")
@@ -207,13 +208,21 @@ func (c *Client) Projects(withLead bool, limit int) ([]map[string]any, error) {
 	return c.paged("/rest/api/2/project/search", q, 50, limit)
 }
 
+// PageInfo says whether a paged list was cut off by its limit. Total is the
+// endpoint's total, or 0 when it gave none.
+type PageInfo struct {
+	Total int
+	More  bool
+}
+
 // paged collects the items of a startAt/maxResults paginated endpoint until
 // limit items are collected (limit <= 0 means all). The items sit under
 // "values", or under "issueTypes"/"fields" for Cloud's createmeta. q holds
 // extra query parameters; pageSize is sent as maxResults, shrunk for the last
 // page needed. It stops on isLast, or, for endpoints without isLast
-// (createmeta), once total is reached.
-func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[string]any, error) {
+// (createmeta), once total is reached. The PageInfo says whether items exist
+// beyond those returned, from isLast or total, without another request.
+func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[string]any, PageInfo, error) {
 	if q == nil {
 		q = url.Values{}
 	}
@@ -233,7 +242,7 @@ func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[st
 		}
 		q.Set("startAt", strconv.Itoa(start))
 		if err := c.Do("GET", path, q, nil, &r); err != nil {
-			return nil, err
+			return nil, PageInfo{}, err
 		}
 		page := r.Values
 		if page == nil {
@@ -247,27 +256,34 @@ func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[st
 		}
 		// An empty page while isLast is false must not loop forever.
 		if last || len(page) == 0 || (limit > 0 && len(all) >= limit) {
+			info := PageInfo{More: !last && len(page) > 0}
+			if r.Total != nil {
+				info.Total = *r.Total
+			}
 			if limit > 0 && len(all) > limit {
 				all = all[:limit]
+				info.More = true
 			}
-			return all, nil
+			return all, info, nil
 		}
 	}
 }
 
 // CreateMetaTypes lists the issue types creatable in a project (Jira Cloud createmeta).
 func (c *Client) CreateMetaTypes(project string) ([]map[string]any, error) {
-	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 100, 0)
+	items, _, err := c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 100, 0)
+	return items, err
 }
 
 // CreateMetaFields lists the fields (with required flags) for one issue type ID.
 func (c *Client) CreateMetaFields(project, typeID string) ([]map[string]any, error) {
-	return c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes/"+url.PathEscape(typeID), nil, 100, 0)
+	items, _, err := c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes/"+url.PathEscape(typeID), nil, 100, 0)
+	return items, err
 }
 
 // Boards lists boards, optionally filtered server-side by name substring and
 // project key or ID (limit <= 0 means all).
-func (c *Client) Boards(name, project string, limit int) ([]map[string]any, error) {
+func (c *Client) Boards(name, project string, limit int) ([]map[string]any, PageInfo, error) {
 	q := url.Values{}
 	if name != "" {
 		q.Set("name", name)
@@ -278,12 +294,77 @@ func (c *Client) Boards(name, project string, limit int) ([]map[string]any, erro
 	return c.paged("/rest/agile/1.0/board", q, 50, limit)
 }
 
-func (c *Client) Sprints(boardID int, state string, limit int) ([]map[string]any, error) {
+func (c *Client) Sprints(boardID int, state string, limit int) ([]map[string]any, PageInfo, error) {
 	q := url.Values{}
 	if state != "" {
 		q.Set("state", state)
 	}
 	return c.paged(fmt.Sprintf("/rest/agile/1.0/board/%d/sprint", boardID), q, 50, limit)
+}
+
+// fieldPageSize is /field/search's own default maxResults; it is never raised.
+const fieldPageSize = 50
+
+// Fields lists field definitions through /field/search, sorted by name.
+// custom restricts to custom fields (server-side type=custom). Without search
+// the server orders and pages (limit <= 0 means all). With search, /field/search
+// matches names and descriptions only, never IDs, so the matches for
+// query=search (all pages) and, when search has no spaces, id=search (an exact
+// ID) are merged, narrowed to fields whose name or ID contains search
+// (case-insensitive), sorted by name and then cut to limit. Total is the match
+// count in that case.
+func (c *Client) Fields(search string, custom bool, limit int) ([]map[string]any, PageInfo, error) {
+	q := url.Values{}
+	if custom {
+		q.Set("type", "custom")
+	}
+	if search == "" {
+		q.Set("orderBy", "name")
+		return c.paged("/rest/api/2/field/search", q, fieldPageSize, limit)
+	}
+	var all []map[string]any
+	seen := map[string]bool{}
+	add := func(extra string, val string) error {
+		qq := url.Values{}
+		for k, v := range q {
+			qq[k] = v
+		}
+		qq.Set(extra, val)
+		items, _, err := c.paged("/rest/api/2/field/search", qq, fieldPageSize, 0)
+		for _, it := range items {
+			id, _ := it["id"].(string)
+			name, _ := it["name"].(string)
+			if seen[id] || !(containsFold(id, search) || containsFold(name, search)) {
+				continue
+			}
+			seen[id] = true
+			all = append(all, it)
+		}
+		return err
+	}
+	if err := add("query", search); err != nil {
+		return nil, PageInfo{}, err
+	}
+	if !strings.ContainsAny(search, " \t") {
+		if err := add("id", search); err != nil {
+			return nil, PageInfo{}, err
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		a, _ := all[i]["name"].(string)
+		b, _ := all[j]["name"].(string)
+		return strings.ToLower(a) < strings.ToLower(b)
+	})
+	info := PageInfo{Total: len(all)}
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+		info.More = true
+	}
+	return all, info, nil
+}
+
+func containsFold(s, sub string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
 
 // Attach uploads size bytes from r as an attachment named after filename.

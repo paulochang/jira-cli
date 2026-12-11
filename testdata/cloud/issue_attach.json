@@ -1,0 +1,80 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "10500",
+  "self": "https://example.atlassian.net/rest/api/2/issue/10500",
+  "key": "ACM-1",
+  "fields": {
+    "attachment": [
+      {
+        "self": "https://example.atlassian.net/rest/api/2/attachment/10001",
+        "id": "10001",
+        "filename": "sample-report.csv",
+        "author": {
+          "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+          "accountId": "557058:00000000-0000-0000-0000-000000000001",
+          "emailAddress": "ana@example.com",
+          "avatarUrls": {
+            "48x48": "https://avatar.example.com/a.png",
+            "24x24": "https://avatar.example.com/a.png",
+            "16x16": "https://avatar.example.com/a.png",
+            "32x32": "https://avatar.example.com/a.png"
+          },
+          "displayName": "Ana Lima",
+          "active": true,
+          "timeZone": "Europe/Berlin",
+          "accountType": "atlassian"
+        },
+        "created": "2026-11-27T13:11:48.611+0200",
+        "size": 84992,
+        "mimeType": "text/csv",
+        "content": "https://example.atlassian.net/rest/api/2/attachment/content/10001"
+      }
+    ],
+    "comment": {
+      "comments": [
+        {
+          "self": "https://example.atlassian.net/rest/api/2/issue/10500/comment/20001",
+          "id": "20001",
+          "author": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+            "accountId": "557058:00000000-0000-0000-0000-000000000001",
+            "emailAddress": "ana@example.com",
+            "avatarUrls": {
+              "48x48": "https://avatar.example.com/a.png",
+              "24x24": "https://avatar.example.com/a.png",
+              "16x16": "https://avatar.example.com/a.png",
+              "32x32": "https://avatar.example.com/a.png"
+            },
+            "displayName": "Ana Lima",
+            "active": true,
+            "timeZone": "Europe/Berlin",
+            "accountType": "atlassian"
+          },
+          "body": "Report attached, see the CSV.\n\n[~accountid:557058:00000000-0000-0000-0000-000000000001] please check.",
+          "updateAuthor": {
+            "self": "https://example.atlassian.net/rest/api/2/user?accountId=557058:00000000-0000-0000-0000-000000000001",
+            "accountId": "557058:00000000-0000-0000-0000-000000000001",
+            "emailAddress": "ana@example.com",
+            "avatarUrls": {
+              "48x48": "https://avatar.example.com/a.png",
+              "24x24": "https://avatar.example.com/a.png",
+              "16x16": "https://avatar.example.com/a.png",
+              "32x32": "https://avatar.example.com/a.png"
+            },
+            "displayName": "Ana Lima",
+            "active": true,
+            "timeZone": "Europe/Berlin",
+            "accountType": "atlassian"
+          },
+          "created": "2026-12-07T13:02:34.355+0200",
+          "updated": "2026-12-07T13:15:05.500+0200",
+          "jsdPublic": true
+        }
+      ],
+      "self": "https://example.atlassian.net/rest/api/2/issue/10500/comment",
+      "maxResults": 1,
+      "total": 1,
+      "startAt": 0
+    }
+  }
+}

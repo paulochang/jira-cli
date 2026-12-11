@@ -9,7 +9,11 @@
 # jira-cli-skill-VERSION.zip, for a manual upload to the Claude app.
 # Needs Go and Xcode's swiftc; validates the plugin when claude is on PATH.
 #
-#   scripts/package-macos.sh [VERSION]      # default 0.1.0, or $VERSION
+#   scripts/package-macos.sh [VERSION]
+#
+# The version comes from the VERSION file at the repository root. An argument
+# or $VERSION overrides it, for test builds only (use scripts/release.sh for a
+# release). A missing or empty VERSION file without an override is an error.
 #
 # Signing and notarization are used when available and skipped otherwise:
 #   - the binary and the app are signed with the first "Developer ID
@@ -27,7 +31,18 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-VERSION="${1:-${VERSION:-0.1.0}}"
+VERSION="${1:-${VERSION:-}}"
+if [[ -z "$VERSION" ]]; then
+	if [[ ! -f VERSION ]]; then
+		echo "error: no VERSION file and no version argument" >&2
+		exit 2
+	fi
+	VERSION="$(tr -d '[:space:]' <VERSION)"
+	if [[ -z "$VERSION" ]]; then
+		echo "error: the VERSION file is empty" >&2
+		exit 2
+	fi
+fi
 PKG_ID="io.github.paulochang.jira-cli"
 PLUGIN_MARKETPLACE="jira-cli-marketplace" # also in macos/JiraSetup.swift
 DIST="dist"
@@ -113,7 +128,7 @@ echo "==> building the Claude Code plugin"
 MKT="$BUILD/root/usr/local/share/jira-cli/claude-plugin"
 PLUGIN="$MKT/plugins/jira-cli"
 mkdir -p "$MKT/.claude-plugin" "$PLUGIN/.claude-plugin" "$PLUGIN/skills/jira-cli"
-cp skill/jira-cli/SKILL.md "$PLUGIN/skills/jira-cli/SKILL.md"
+cp -R skill/jira-cli/. "$PLUGIN/skills/jira-cli/" # SKILL.md plus references/
 DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on Jira Cloud (example.atlassian.net)."
 cat >"$MKT/.claude-plugin/marketplace.json" <<EOF
 {

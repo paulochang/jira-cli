@@ -68,13 +68,19 @@ func whoami(cl *client.Client, spec string) (who, error) {
 		return who{}, fmt.Errorf("no accountId found for %q", orDefault(spec, "the current user"))
 	}
 	w := who{ID: u.AccountID, Name: orDefault(u.DisplayName, u.AccountID)}
+	w.Loc = userZone(me)
+	return w, nil
+}
+
+// userZone is the time zone of a Jira profile (myself), or the local one,
+// with a warning, when it is missing or unknown.
+func userZone(me map[string]any) *time.Location {
 	loc, err := time.LoadLocation(str(me, "timeZone"))
 	if err != nil {
 		fmt.Fprintln(stderr, "warning: using local time zone")
-		loc = time.Local
+		return time.Local
 	}
-	w.Loc = loc
-	return w, nil
+	return loc
 }
 
 func orDefault(s, d string) string {

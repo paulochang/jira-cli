@@ -32,7 +32,30 @@ type Config struct {
 	// TempoURL overrides the Tempo API base (tests, other regions). It comes
 	// from TEMPO_URL only and is never saved.
 	TempoURL string `json:"-"`
+
+	// Where each credential came from, for error messages and `check`. Set by
+	// Load (the check command overrides them for --email and the stdin
+	// flags), never saved. Empty when unknown (login builds its own).
+	EmailSource      Source `json:"-"`
+	TokenSource      Source `json:"-"`
+	TempoTokenSource Source `json:"-"`
+	// TokenShadows is the saved source ("keychain" or "file") that an
+	// environment token hides, else empty. TempoTokenShadows is the same for
+	// the Tempo token.
+	TokenShadows      Source `json:"-"`
+	TempoTokenShadows Source `json:"-"`
 }
+
+// Source names where a credential came from.
+type Source string
+
+const (
+	SourceEnv      Source = "env"
+	SourceKeychain Source = "keychain"
+	SourceFile     Source = "file"
+	SourceFlag     Source = "flag"  // check --url/--email
+	SourceStdin    Source = "stdin" // check --token-stdin, --tempo-token-stdin
+)
 
 func Path() (string, error) {
 	if p := envValue("JIRA_CONFIG"); p != "" {
@@ -78,6 +101,15 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	fileURL := c.URL
+	if c.Email != "" {
+		c.EmailSource = SourceFile
+	}
+	if c.Token != "" {
+		c.TokenSource = SourceFile
+	}
+	if c.TempoToken != "" {
+		c.TempoTokenSource = SourceFile
+	}
 	if v := envValue("JIRA_URL"); v != "" {
 		c.URL = v
 	}
@@ -87,18 +119,32 @@ func Load() (*Config, error) {
 		// Only values the environment supplies below survive.
 		c.APIURL, c.Email, c.Token, c.TempoToken = "", "", "", ""
 		c.TokenInKeychain, c.TempoTokenInKeychain = false, false
+		c.EmailSource, c.TokenSource, c.TempoTokenSource = "", "", ""
 	}
+	// What an environment value is about to hide (same server only: after a
+	// server change nothing saved is left).
+	savedSource := func(value string, inKeychain bool) Source {
+		switch {
+		case value != "":
+			return SourceFile
+		case inKeychain:
+			return SourceKeychain
+		}
+		return ""
+	}
+	tokenSaved := savedSource(c.Token, c.TokenInKeychain)
+	tempoSaved := savedSource(c.TempoToken, c.TempoTokenInKeychain)
 	if v := envValue("JIRA_API_URL"); v != "" {
 		c.APIURL = v
 	}
 	if v := envValue("JIRA_EMAIL"); v != "" {
-		c.Email = v
+		c.Email, c.EmailSource = v, SourceEnv
 	}
 	if v := envValue("JIRA_TOKEN"); v != "" {
-		c.Token = v
+		c.Token, c.TokenSource, c.TokenShadows = v, SourceEnv, tokenSaved
 	}
 	if v := envValue("TEMPO_TOKEN"); v != "" {
-		c.TempoToken = v
+		c.TempoToken, c.TempoTokenSource, c.TempoTokenShadows = v, SourceEnv, tempoSaved
 	}
 	if v := envValue("TEMPO_URL"); v != "" {
 		c.TempoURL = strings.TrimRight(v, "/")
@@ -129,6 +175,9 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 		c.Token = t
+		if t != "" {
+			c.TokenSource = SourceKeychain
+		}
 	}
 	if c.TempoToken == "" && c.TempoTokenInKeychain && Keychain != nil {
 		t, err := Keychain.Get(TempoAccount(c.URL))
@@ -136,6 +185,9 @@ func Load() (*Config, error) {
 			return nil, err
 		}
 		c.TempoToken = t
+		if t != "" {
+			c.TempoTokenSource = SourceKeychain
+		}
 	}
 	return c, nil
 }

@@ -21,15 +21,40 @@ import (
 )
 
 const (
-	skillDoc  = "../../skill/jira-cli/SKILL.md"
+	skillDir  = "../../skill/jira-cli"
+	skillDoc  = skillDir + "/SKILL.md"
 	readmeDoc = "../../README.md"
 )
+
+// skillFiles is SKILL.md plus every file in skill/jira-cli/references: the
+// skill's text is spread over them (progressive disclosure), so the checks
+// treat them as one.
+func skillFiles(t *testing.T) []string {
+	t.Helper()
+	refs, err := filepath.Glob(skillDir + "/references/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(refs)
+	return append([]string{skillDoc}, refs...)
+}
+
+// skillText is the text of all skill files joined.
+func skillText(t *testing.T) string {
+	t.Helper()
+	var parts []string
+	for _, f := range skillFiles(t) {
+		parts = append(parts, readDoc(t, f))
+	}
+	return strings.Join(parts, "\n")
+}
 
 var (
 	flagTokenRe = regexp.MustCompile(`--[a-z][a-z-]*`)
 	helpFlagRe  = regexp.MustCompile(`(?m)^  -([A-Za-z][\w-]*)`)
 	commonFlags = []string{"json", "raw", "insecure", "ca-file"} // newFlags adds these to every command
 	helpAliases = []string{"help", "-h", "--help", "--version"}
+	shortFlags  = map[string]string{"o": "output"} // short flag -> the long flag it aliases
 )
 
 // helped is the outcome of running one help request.
@@ -90,8 +115,8 @@ func loadInventory(t *testing.T) *inventory {
 			in.tops = append(in.tops, c)
 		}
 	}
-	subs := map[string][]string{"issue": funcStrings(files, "cmdIssue", true), "tempo": funcStrings(files, "cmdTempo", true)}
-	for _, g := range []string{"project", "board", "sprint"} {
+	subs := map[string][]string{"issue": funcStrings(files, "cmdIssue", true), "tempo": funcStrings(files, "cmdTempo", true), "api": funcStrings(files, "cmdAPI", true), "attachment": funcStrings(files, "cmdAttachment", true)}
+	for _, g := range []string{"project", "board", "sprint", "field"} {
 		subs[g] = funcStrings(files, "subcommand", false)
 	}
 	for _, top := range in.tops {
@@ -249,6 +274,9 @@ func TestUsageFlagsMatchLeafHelp(t *testing.T) {
 			}
 		}
 		for _, f := range in.leafFlags[p] {
+			if long, ok := shortFlags[f]; ok { // a short alias, documented as -o|--output
+				f = long
+			}
 			if !slices.Contains(commonFlags, f) && !slices.Contains(in.usageFlag[p], "--"+f) {
 				t.Errorf("`jira %s` registers --%s, which no main.go usage line for it mentions", p, f)
 			}
@@ -256,13 +284,13 @@ func TestUsageFlagsMatchLeafHelp(t *testing.T) {
 	}
 }
 
-// TestDocsFlagsAreRegistered prevents SKILL.md or README.md recommending a
-// flag no command has.
+// TestDocsFlagsAreRegistered prevents SKILL.md, a skill reference file or
+// README.md recommending a flag no command has.
 func TestDocsFlagsAreRegistered(t *testing.T) {
 	in := loadInventory(t)
 	// Flags of other tools the docs mention; keep empty unless a doc needs one.
 	other := map[string]bool{}
-	for _, doc := range []string{skillDoc, readmeDoc} {
+	for _, doc := range append(skillFiles(t), readmeDoc) {
 		seen := map[string]bool{}
 		for _, f := range flagTokenRe.FindAllString(readDoc(t, doc), -1) {
 			if !seen[f] && !in.allLeaf[f[2:]] && !other[f] {
@@ -273,11 +301,12 @@ func TestDocsFlagsAreRegistered(t *testing.T) {
 	}
 }
 
-// TestSkillCoversCommands prevents SKILL.md missing a command, or showing
-// `jira ...` examples with a command that does not exist.
+// TestSkillCoversCommands prevents the skill (SKILL.md or any reference file)
+// missing a command, or showing `jira ...` examples with a command that does
+// not exist.
 func TestSkillCoversCommands(t *testing.T) {
 	in := loadInventory(t)
-	skill := readDoc(t, skillDoc)
+	skill := skillText(t)
 	var spans []string
 	for _, m := range regexp.MustCompile("`([^`\n]+)`").FindAllStringSubmatch(skill, -1) {
 		spans = append(spans, m[1])
@@ -288,7 +317,7 @@ func TestSkillCoversCommands(t *testing.T) {
 			found = found || s == "jira "+p || strings.HasPrefix(s, "jira "+p+" ")
 		}
 		if !found {
-			t.Errorf("SKILL.md has no `jira %s ...` code span for the command %q", p, p)
+			t.Errorf("the skill (SKILL.md and references/) has no `jira %s ...` code span for the command %q", p, p)
 		}
 	}
 	d := in.dispatched()
@@ -304,7 +333,7 @@ func TestSkillCoversCommands(t *testing.T) {
 			continue // a bare group, or one followed by a placeholder
 		}
 		if !d[path] {
-			t.Errorf("SKILL.md code span `%s` names %q, which is not a command", s, path)
+			t.Errorf("skill code span `%s` names %q, which is not a command", s, path)
 		}
 	}
 }
@@ -361,6 +390,39 @@ func TestEnvironmentLine(t *testing.T) {
 	for _, v := range sorted(read) {
 		if !listed[v] {
 			t.Errorf("main.go usage Environment: line lacks %s, which the code reads", v)
+		}
+	}
+}
+
+// TestMoreHintInSkill pins moreHint's wording against the skill text (the
+// examples live in references/output-and-users.md).
+func TestMoreHintInSkill(t *testing.T) {
+	skill := skillText(t)
+	for _, h := range []string{moreHint(20, 312, true), moreHint(50, 0, true)} {
+		if !strings.Contains(skill, h) {
+			t.Errorf("the skill lacks the stderr line %q", h)
+		}
+	}
+	if moreHint(5, 5, false) != "" {
+		t.Error("moreHint prints something when nothing was cut off")
+	}
+}
+
+// TestSkillReferencesLinked prevents SKILL.md linking a references file that
+// does not exist, and a references file SKILL.md never links (the agent only
+// finds a reference through SKILL.md).
+func TestSkillReferencesLinked(t *testing.T) {
+	linked := map[string]bool{}
+	for _, m := range regexp.MustCompile("references/[A-Za-z0-9_.-]+\\.md").FindAllString(readDoc(t, skillDoc), -1) {
+		linked[m] = true
+		if _, err := os.Stat(filepath.Join(skillDir, m)); err != nil {
+			t.Errorf("SKILL.md links %s, which does not exist", m)
+		}
+	}
+	for _, f := range skillFiles(t)[1:] {
+		rel := "references/" + filepath.Base(f)
+		if !linked[rel] {
+			t.Errorf("%s exists but SKILL.md does not link it", rel)
 		}
 	}
 }

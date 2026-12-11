@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"os"
+	"regexp"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"testing"
 )
 
@@ -63,4 +66,31 @@ func TestVersionRejectsArgs(t *testing.T) {
 	if !errors.As(err, new(usageError)) {
 		t.Errorf("err = %v, want usageError", err)
 	}
+}
+
+// TestVersionFileAndChangelog keeps the release version in step: VERSION holds
+// a dotted version and the newest CHANGELOG.md entry names it. Offline, no git.
+func TestVersionFileAndChangelog(t *testing.T) {
+	raw, err := os.ReadFile("../../VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ver := strings.TrimSpace(string(raw))
+	if !regexp.MustCompile(`^[0-9]+(\.[0-9]+)*$`).MatchString(ver) {
+		t.Fatalf("VERSION = %q, want dotted numbers such as 0.4.0", ver)
+	}
+	log, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(log), "\n") {
+		if !strings.HasPrefix(line, "## ") {
+			continue
+		}
+		if f := strings.Fields(line); len(f) < 2 || f[1] != ver {
+			t.Errorf("first CHANGELOG.md heading is %q, want one for %s", line, ver)
+		}
+		return
+	}
+	t.Error("CHANGELOG.md has no '## ' heading")
 }

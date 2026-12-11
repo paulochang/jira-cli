@@ -39,6 +39,10 @@ type Client struct {
 
 	tc tempoCache // answers reused within one run (see tempo.go)
 
+	// Where the credentials came from (config.Source values), for the source
+	// note on 401 and 403 errors. Empty means unknown.
+	emailSource, tokenSource, tempoTokenSource, tokenShadows, tempoTokenShadows config.Source
+
 	site    string // the configured site; BaseURL's origin until the route changes
 	settled bool   // the Jira route is final: api_url set, resolved, or the site accepted the token
 }
@@ -73,6 +77,12 @@ type Error struct {
 	Fields   map[string]string
 	Raw      string
 	Service  string // "jira" (default) or "tempo"
+	// Source says where the rejected credential came from, e.g. "token from
+	// the keychain". Set on 401 and 403 only; never a value, length or prefix.
+	Source string
+	// foreign marks an error from a host a download was redirected to: it says
+	// nothing about the Jira route, so settleRoute ignores it.
+	foreign bool
 }
 
 func (e *Error) Error() string {
@@ -100,7 +110,63 @@ func (e *Error) Error() string {
 	if msg == "" { // an unknown status with no body
 		return fmt.Sprintf("%s: HTTP %d", svc, e.Status)
 	}
+	if e.Source != "" {
+		msg += " (" + e.Source + ")"
+	}
 	return fmt.Sprintf("%s: HTTP %d: %s", svc, e.Status, msg)
+}
+
+// credentialSource describes where the credentials of a target came from, or
+// "" when unknown. Jira's covers the email too when its source differs from
+// the token's; neither target ever mentions the other's.
+func (c *Client) credentialSource(t target) string {
+	if t == tempoTarget {
+		return tokenPhrase("TEMPO_TOKEN", c.tempoTokenSource, c.tempoTokenShadows, "token from the keychain, saved by jira login", "the keychain token saved by jira login")
+	}
+	tok := tokenPhrase("JIRA_TOKEN", c.tokenSource, c.tokenShadows, "token from the keychain", "the keychain login saved by jira login")
+	if tok == "" {
+		return ""
+	}
+	if c.emailSource != "" && c.emailSource != c.tokenSource {
+		var em string
+		switch c.emailSource {
+		case config.SourceEnv:
+			em = "email from JIRA_EMAIL in the environment"
+		case config.SourceFile:
+			em = "email from the config file"
+		case config.SourceFlag:
+			em = "email from --email"
+		case config.SourceKeychain:
+			em = "email from the keychain"
+		}
+		if em != "" {
+			return em + ", " + tok
+		}
+	}
+	return tok
+}
+
+func tokenPhrase(env string, src, shadows config.Source, keychain, shadowedKeychain string) string {
+	switch src {
+	case config.SourceEnv:
+		s := "token from " + env + " in the environment"
+		switch shadows {
+		case config.SourceKeychain:
+			s += ", which overrides " + shadowedKeychain
+		case config.SourceFile:
+			s += ", which overrides the token saved in the config file"
+		}
+		return s
+	case config.SourceKeychain:
+		return keychain
+	case config.SourceFile:
+		return "token from the config file"
+	case config.SourceFlag:
+		return "token from --token"
+	case config.SourceStdin:
+		return "token from stdin"
+	}
+	return ""
 }
 
 func New(cfg *config.Config) (*Client, error) {
@@ -142,7 +208,9 @@ func New(cfg *config.Config) (*Client, error) {
 	// Bounds the wait for the response, not the request body, so it is safe for uploads.
 	tr.ResponseHeaderTimeout = 60 * time.Second
 	// Following a 301/302/303 would replay a POST/PUT as a bodyless GET
-	// and report success, so surface redirects as errors instead.
+	// and report success, so Do, Upload and DoTempo surface redirects as
+	// errors. Download (GET only) reports them as *RedirectError, or follows them
+	// itself when asked, under its own rules.
 	c := &Client{
 		BaseURL:    cfg.URL,
 		Email:      cfg.Email,
@@ -152,6 +220,9 @@ func New(cfg *config.Config) (*Client, error) {
 		HTTP:       &http.Client{Timeout: 60 * time.Second, Transport: tr, CheckRedirect: noRedirect},
 		upload:     &http.Client{Transport: tr, CheckRedirect: noRedirect},
 		site:       cfg.URL,
+
+		emailSource: cfg.EmailSource, tokenSource: cfg.TokenSource, tempoTokenSource: cfg.TempoTokenSource,
+		tokenShadows: cfg.TokenShadows, tempoTokenShadows: cfg.TempoTokenShadows,
 	}
 	if cfg.TempoURL != "" {
 		c.TempoBase = cfg.TempoURL
@@ -279,6 +350,9 @@ func (c *Client) settleRoute(err error, retry func() error) error {
 		return err
 	}
 	var e *Error
+	if errors.As(err, &e) && e.foreign {
+		return err // a redirect target's answer says nothing about the route
+	}
 	if !errors.As(err, &e) || e.Status != 401 {
 		// Settle only on a definite answer: success, or a client error that is
 		// not transient. 5xx, 408, 429 and network errors say nothing about the route.
@@ -403,12 +477,7 @@ func (c *Client) send(hc *http.Client, t target, req *http.Request, out any) err
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		e := parseError(resp.StatusCode, data)
-		e.Service = t.String()
-		if loc := resp.Header.Get("Location"); resp.StatusCode < 400 && loc != "" {
-			e.Messages = append(e.Messages, "redirected to "+loc+" (check the Jira URL)")
-		}
-		return e
+		return c.responseError(t, resp, data)
 	}
 	var bad bool
 	switch {
@@ -424,6 +493,193 @@ func (c *Client) send(hc *http.Client, t target, req *http.Request, out any) err
 			t, req.Method, req.URL.Path, resp.StatusCode, strings.TrimSpace(ct), bodySummary(data, 200))
 	}
 	return nil
+}
+
+// responseError turns a non-2xx response and its (already read) body into an
+// *Error: parsed body, service, credential source on 401/403, and for a 3xx the
+// Location without its query string or fragment, since a signed redirect URL
+// carries a secret in its query.
+func (c *Client) responseError(t target, resp *http.Response, body []byte) *Error {
+	e := parseError(resp.StatusCode, body)
+	e.Service = t.String()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		e.Source = c.credentialSource(t)
+	}
+	if loc := resp.Header.Get("Location"); resp.StatusCode < 400 && loc != "" {
+		e.Messages = append(e.Messages, "redirected to "+hideQuery(loc)+" (check the Jira URL)")
+	}
+	return e
+}
+
+// hideQuery drops the query string, fragment and user info of a URL. An
+// unparsable value is cut at the first '?' or '#'.
+func hideQuery(loc string) string {
+	if u, err := url.Parse(loc); err == nil {
+		u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment, u.User = "", false, "", "", nil
+		return u.String()
+	}
+	if i := strings.IndexAny(loc, "?#"); i >= 0 {
+		return loc[:i]
+	}
+	return loc
+}
+
+// maxDownloadError caps how much of an error body Download reads.
+const maxDownloadError = 1 << 20
+
+// countWriter counts the bytes written through it.
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (cw *countWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.n += int64(n)
+	return n, err
+}
+
+// maxRedirects is how many redirects Download follows before giving up.
+const maxRedirects = 5
+
+// maxRedirectBody caps how much of a followed redirect's body is drained.
+const maxRedirectBody = 64 << 10
+
+// followable reports whether Download follows a redirect with this status.
+func followable(status int) bool {
+	switch status {
+	case 301, 302, 303, 307, 308:
+		return true
+	}
+	return false
+}
+
+// redirectTargetOK is the scheme rule for a redirect target: https, or http
+// only on a loopback host (as config.CheckURL), so tests can use httptest.
+func redirectTargetOK(u *url.URL) bool {
+	if u.Host == "" {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	h := u.Hostname()
+	return u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1")
+}
+
+// RedirectError is what Download returns when Jira answers a followable
+// redirect and follow is false. Nothing was requested from the target.
+type RedirectError struct {
+	Status   int
+	Method   string
+	Path     string // request path, without query
+	Location string // absolute, query and fragment already removed
+}
+
+func (e *RedirectError) Error() string {
+	return fmt.Sprintf("jira: %s %s: redirected (HTTP %d) to %s", e.Method, e.Path, e.Status, e.Location)
+}
+
+// Download streams the body of a Jira GET to w and returns the byte count. Any
+// content type is accepted (the "2xx must be JSON" rule is Do's). It uses the
+// upload client: no total timeout and the shared response-header timeout.
+// Callers add redirect=false to query themselves, which makes Jira answer 200
+// with the bytes. If Jira redirects anyway (301, 302, 303, 307, 308 with a
+// Location; e.g. to the media service with a signed URL) and follow is false,
+// the result is a *RedirectError whose Location has no query, and nothing is
+// written or requested. With follow, Download follows it itself, building each
+// request anew: at most 5 redirects, only to https (http only on loopback),
+// and Authorization only to the configured Jira origin, so a signed URL's host
+// never sees the credentials. Errors name a redirect target without its query
+// string. An unsettled route is resolved as in Do (a RedirectError neither
+// settles it nor triggers the fallback); the retry happens only when nothing
+// has been written to w yet.
+func (c *Client) Download(path string, query url.Values, w io.Writer, follow bool) (int64, error) {
+	cw := &countWriter{w: w}
+	attempt := func() error {
+		base := c.base(jiraTarget)
+		u := base + path
+		if len(query) > 0 {
+			u += "?" + query.Encode()
+		}
+		cur, err := url.Parse(u)
+		if err != nil {
+			return err
+		}
+		for hop := 0; ; hop++ {
+			req, err := http.NewRequest("GET", cur.String(), nil)
+			if err != nil {
+				return err
+			}
+			// Only the configured Jira origin gets the credentials.
+			if config.SameServer(base, cur.String()) {
+				if err := c.authorize(req, jiraTarget); err != nil {
+					return err
+				}
+			}
+			req.Header.Set("Accept", "*/*")
+			resp, err := c.uploadClient().Do(req)
+			if err != nil {
+				return err
+			}
+			if followable(resp.StatusCode) && resp.Header.Get("Location") != "" {
+				loc := resp.Header.Get("Location")
+				io.Copy(io.Discard, io.LimitReader(resp.Body, maxRedirectBody))
+				resp.Body.Close()
+				if !follow {
+					shown := loc
+					if next, err := cur.Parse(loc); err == nil {
+						shown = next.String()
+					}
+					return &RedirectError{Status: resp.StatusCode, Method: "GET", Path: req.URL.Path, Location: hideQuery(shown)}
+				}
+				if hop >= maxRedirects {
+					return fmt.Errorf("download: too many redirects (last to %s)", hideQuery(loc))
+				}
+				next, err := cur.Parse(loc)
+				if err != nil {
+					return fmt.Errorf("download: bad redirect to %s", hideQuery(loc))
+				}
+				if !redirectTargetOK(next) {
+					return fmt.Errorf("download: refusing redirect to %s (https required)", hideQuery(next.String()))
+				}
+				cur = next
+				continue
+			}
+			err = func() error {
+				defer resp.Body.Close()
+				if resp.StatusCode >= 300 {
+					data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownloadError))
+					if err != nil {
+						return err
+					}
+					e := c.responseError(jiraTarget, resp, data)
+					if !config.SameServer(base, cur.String()) {
+						// Not the Jira origin's answer: no credentials were sent, so
+						// no credentials hint, and it says nothing about the route.
+						e.foreign = true
+						e.Source = ""
+						e.Service = "jira download from " + cur.Host
+						if resp.StatusCode == 401 {
+							e.Messages = []string{"unauthorized by the redirect target (no Jira credentials were sent to it)"}
+						}
+					}
+					return e
+				}
+				_, err := io.Copy(cw, resp.Body)
+				return err
+			}()
+			return err
+		}
+	}
+	err := attempt()
+	err = c.settleRoute(err, func() error {
+		if cw.n > 0 {
+			return err
+		}
+		return attempt()
+	})
+	return cw.n, err
 }
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)

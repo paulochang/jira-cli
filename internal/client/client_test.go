@@ -619,10 +619,10 @@ func TestCreateIssueExtraFields(t *testing.T) {
 
 func TestProjectsLeadExpand(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { w.Write([]byte(`{"isLast":true,"values":[]}`)) })
-	if _, err := c.Projects(false, 0); err != nil {
+	if _, _, err := c.Projects(false, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Projects(true, 0); err != nil {
+	if _, _, err := c.Projects(true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if (*reqs)[0].Path != "/rest/api/2/project/search" || (*reqs)[0].RawQuery != "maxResults=50&startAt=0" ||
@@ -640,7 +640,7 @@ func TestProjectsPageThroughStartAt(t *testing.T) {
 		}
 		w.Write([]byte(`{"startAt":2,"maxResults":2,"total":3,"isLast":true,"values":[{"key":"C"}]}`))
 	})
-	got, err := c.Projects(true, 0)
+	got, _, err := c.Projects(true, 0)
 	if err != nil || len(got) != 3 || got[2]["key"] != "C" || len(*reqs) != 2 {
 		t.Fatalf("got %v err %v reqs %d", got, err, len(*reqs))
 	}
@@ -654,7 +654,7 @@ func TestProjectsFixture(t *testing.T) {
 	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
 		w.Write([]byte(`{"isLast":true,"values":` + string(page["values"]) + `}`))
 	})
-	got, err := c.Projects(true, 0)
+	got, _, err := c.Projects(true, 0)
 	if err != nil || len(got) != 2 || got[0]["key"] != "PRJA" {
 		t.Fatalf("got %v err %v", got, err)
 	}
@@ -695,7 +695,7 @@ func TestProjectsLimitStopsPaging(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
 		w.Write([]byte(`{"isLast":false,"values":[{"key":"A"},{"key":"B"},{"key":"C"}]}`))
 	})
-	got, err := c.Projects(false, 2)
+	got, _, err := c.Projects(false, 2)
 	if err != nil || len(got) != 2 || got[1]["key"] != "B" || len(*reqs) != 1 {
 		t.Fatalf("got %v err %v reqs %d", got, err, len(*reqs))
 	}
@@ -780,7 +780,7 @@ func TestBoardsFiltersAndLimit(t *testing.T) {
 		max, _ := strconv.Atoi(q.Get("maxResults"))
 		io.WriteString(w, page(start, max, false))
 	})
-	got, err := c.Boards("Scrum", "ACM", 60)
+	got, _, err := c.Boards("Scrum", "ACM", 60)
 	if err != nil || len(got) != 60 {
 		t.Fatalf("len %d err %v", len(got), err)
 	}
@@ -799,7 +799,7 @@ func TestBoardsFiltersAndLimit(t *testing.T) {
 
 	// no filters: no extra params
 	c, reqs = newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"isLast":true,"values":[]}`) })
-	if _, err := c.Boards("", "", 0); err != nil {
+	if _, _, err := c.Boards("", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if (*reqs)[0].RawQuery != "maxResults=50&startAt=0" {
@@ -811,7 +811,7 @@ func TestSprintsLimit(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
 		io.WriteString(w, `{"isLast":false,"values":[{"id":1},{"id":2},{"id":3}]}`)
 	})
-	got, err := c.Sprints(7, "active", 2)
+	got, _, err := c.Sprints(7, "active", 2)
 	if err != nil || len(got) != 2 || len(*reqs) != 1 {
 		t.Fatalf("len %d reqs %d err %v", len(got), len(*reqs), err)
 	}
@@ -822,7 +822,7 @@ func TestSprintsLimit(t *testing.T) {
 
 func TestPagedStopsOnEmptyPage(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"isLast":false,"values":[]}`) })
-	got, err := c.Boards("", "", 0)
+	got, _, err := c.Boards("", "", 0)
 	if err != nil || len(got) != 0 || len(*reqs) != 1 {
 		t.Fatalf("len %d reqs %d err %v", len(got), len(*reqs), err)
 	}
@@ -958,5 +958,298 @@ func TestUsersBulkChunksAndPages(t *testing.T) {
 		if got[i]["accountId"] != want {
 			t.Errorf("chunk %d had %v ids, want %s", i, got[i]["accountId"], want)
 		}
+	}
+}
+
+func TestDownloadStreamsBytes(t *testing.T) {
+	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Write([]byte{0, 1, 2, 'a', 'b', 0xff})
+	})
+	var buf strings.Builder
+	q := url.Values{"redirect": {"false"}}
+	n, err := c.Download("/rest/api/2/attachment/content/90001", q, &buf, true)
+	if err != nil || n != 6 || buf.String() != "\x00\x01\x02ab\xff" {
+		t.Fatalf("n=%d err=%v body=%q", n, err, buf.String())
+	}
+	r := (*reqs)[0]
+	if r.Method != "GET" || r.Path != "/rest/api/2/attachment/content/90001" || r.RawQuery != "redirect=false" {
+		t.Errorf("request: %+v", r)
+	}
+	if r.Header.Get("Accept") != "*/*" {
+		t.Errorf("Accept = %q", r.Header.Get("Accept"))
+	}
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("me@example.com:tok"))
+	if r.Header.Get("Authorization") != want {
+		t.Errorf("Authorization = %q", r.Header.Get("Authorization"))
+	}
+}
+
+// redirSrv starts a loopback server (its own port, hence its own origin) and
+// records the Authorization header of each request.
+func redirSrv(t *testing.T, h func(w http.ResponseWriter, r *http.Request)) (*httptest.Server, *[]string) {
+	t.Helper()
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = append(auth, r.Header.Get("Authorization"))
+		h(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &auth
+}
+
+func newDownloader(t *testing.T, url string) *client.Client {
+	t.Helper()
+	c, err := client.New(&config.Config{URL: url, APIURL: url, Email: "me@example.com", Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestDownloadFollowsRedirectWithoutCredentialsToOtherOrigin(t *testing.T) {
+	media, mediaAuth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "token=secret" || r.Header.Get("Accept") != "*/*" {
+			t.Errorf("media request: %s accept %q", r.URL, r.Header.Get("Accept"))
+		}
+		w.Write([]byte("file-bytes"))
+	})
+	jira, jiraAuth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, media.URL+"/m/1?token=secret", 302)
+	})
+	c := newDownloader(t, jira.URL)
+	var buf strings.Builder
+	n, err := c.Download("/rest/api/2/attachment/content/1", url.Values{"redirect": {"false"}}, &buf, true)
+	if err != nil || n != 10 || buf.String() != "file-bytes" {
+		t.Fatalf("n=%d err=%v body=%q", n, err, buf.String())
+	}
+	if len(*jiraAuth) != 1 || !strings.HasPrefix((*jiraAuth)[0], "Basic ") {
+		t.Errorf("jira auth: %q", *jiraAuth)
+	}
+	if len(*mediaAuth) != 1 || (*mediaAuth)[0] != "" {
+		t.Errorf("media auth: %q", *mediaAuth)
+	}
+}
+
+func TestDownloadSameOriginRedirectKeepsCredentials(t *testing.T) {
+	jira, auth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/next" {
+			w.Write([]byte("ok"))
+			return
+		}
+		w.Header().Set("Location", "/next")
+		w.WriteHeader(307)
+	})
+	c := newDownloader(t, jira.URL)
+	var buf strings.Builder
+	n, err := c.Download("/start", nil, &buf, true)
+	if err != nil || n != 2 || buf.String() != "ok" {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if len(*auth) != 2 || !strings.HasPrefix((*auth)[1], "Basic ") {
+		t.Errorf("auth: %q", *auth)
+	}
+}
+
+func TestDownloadTooManyRedirects(t *testing.T) {
+	hits := 0
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Location", fmt.Sprintf("/hop%d?token=secret", hits))
+		w.WriteHeader(302)
+	})
+	c := newDownloader(t, jira.URL)
+	n, err := c.Download("/start", nil, io.Discard, true)
+	if err == nil || n != 0 || !strings.Contains(err.Error(), "too many redirects") || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if hits != 6 {
+		t.Errorf("hits = %d, want 6 (the first request plus 5 redirects)", hits)
+	}
+}
+
+func TestDownloadForeignErrorNamesHostHidesQueryAndKeepsRoute(t *testing.T) {
+	for _, status := range []int{401, 403} {
+		media, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			w.Write([]byte(`{"message":"denied"}`))
+		})
+		tenant := 0
+		var jiraURL string
+		jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/_edge/") {
+				tenant++
+				return
+			}
+			http.Redirect(w, r, media.URL+"/m/1?token=secret", 302)
+		})
+		jiraURL = jira.URL
+		// No api_url: the route is unsettled, as on a first run.
+		c, err := client.New(&config.Config{URL: jiraURL, Email: "me@example.com", Token: "tok"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard, true)
+		host := strings.TrimPrefix(media.URL, "http://")
+		var je *client.Error
+		if !errors.As(err, &je) || je.Status != status || !strings.Contains(err.Error(), "from "+host) || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "check token") || je.Source != "" {
+			t.Fatalf("status %d: err = %v", status, err)
+		}
+		if tenant != 0 || c.JiraBase() != jiraURL {
+			t.Errorf("status %d: tenant lookups %d, base %q", status, tenant, c.JiraBase())
+		}
+	}
+}
+
+func TestDownloadRefusesBadRedirectTargets(t *testing.T) {
+	for _, loc := range []string{"ftp://files.example/x?token=secret", "http://example.com/x?token=secret", "//example.com/x"} {
+		jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", loc)
+			w.WriteHeader(302)
+		})
+		c := newDownloader(t, jira.URL)
+		n, err := c.Download("/start", nil, io.Discard, true)
+		if err == nil || n != 0 || strings.Contains(err.Error(), "secret") || !strings.Contains(err.Error(), "refusing redirect") {
+			t.Errorf("%s: n=%d err=%v", loc, n, err)
+		}
+	}
+}
+
+func TestDownloadUnfollowableRedirectStaysError(t *testing.T) {
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(304)
+	})
+	c := newDownloader(t, jira.URL)
+	_, err := c.Download("/start", nil, io.Discard, true)
+	var je *client.Error
+	if !errors.As(err, &je) || je.Status != 304 {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDownloadErrorBody(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.WriteHeader(404)
+		w.Write([]byte(`{"errorMessages":["Attachment not found"],"errors":{}}`))
+	})
+	var buf strings.Builder
+	n, err := c.Download("/rest/api/2/attachment/content/9", nil, &buf, true)
+	var je *client.Error
+	if !errors.As(err, &je) || je.Status != 404 || !strings.Contains(err.Error(), "Attachment not found") || n != 0 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+}
+
+func TestDownloadErrorBodyIsCapped(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.WriteHeader(500)
+		w.Write([]byte(strings.Repeat("x", 3<<20)))
+	})
+	_, err := c.Download("/x", nil, io.Discard, true)
+	var je *client.Error
+	if !errors.As(err, &je) || len(je.Raw) != 1<<20 {
+		t.Fatalf("raw len = %d, err %v", len(je.Raw), err)
+	}
+}
+
+func TestDownloadKeepsGatewayPrefixAndSource(t *testing.T) {
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		w.WriteHeader(403)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := client.New(&config.Config{URL: srv.URL, APIURL: srv.URL + "/ex/jira/CLOUD", Email: "a@x", Token: "t", TokenSource: config.SourceEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Download("/rest/api/2/attachment/content/1", nil, io.Discard, true)
+	if path != "/ex/jira/CLOUD/rest/api/2/attachment/content/1" {
+		t.Errorf("path = %q", path)
+	}
+	var je *client.Error
+	if !errors.As(err, &je) || je.Status != 403 || je.Source == "" {
+		t.Errorf("err = %#v", err)
+	}
+}
+
+func TestDownloadClientHasNoTotalTimeout(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {})
+	if got := c.UploadHTTP().Timeout; got != 0 {
+		t.Errorf("Timeout = %v", got)
+	}
+	bare := &client.Client{BaseURL: "http://x", Email: "a", Token: "t"}
+	if got := bare.UploadHTTP().Timeout; got != 0 {
+		t.Errorf("bare Timeout = %v", got)
+	}
+}
+
+func TestSendRedirectHidesQuery(t *testing.T) {
+	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
+		w.Header().Set("Location", "https://files.example/a/b?X-Amz-Signature=SECRET#f")
+		w.WriteHeader(302)
+	})
+	err := c.AddComment("K-1", "hi")
+	if err == nil || !strings.Contains(err.Error(), "redirected to https://files.example/a/b ") || strings.Contains(err.Error(), "SECRET") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDownloadSameOriginRedirectErrorKeepsCredentialHint(t *testing.T) {
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/next" {
+			http.Redirect(w, r, "/next", 302)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(401)
+		w.Write([]byte(`{"errorMessages":["nope"]}`))
+	})
+	c := newDownloader(t, jira.URL)
+	_, err := c.Download("/rest/api/2/attachment/content/1", nil, io.Discard, true)
+	var e *client.Error
+	if !errors.As(err, &e) || e.Status != 401 {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(e.Service, "download from") || strings.Contains(err.Error(), "no Jira credentials were sent") {
+		t.Errorf("same-origin 401 treated as foreign: %v", err)
+	}
+}
+
+func TestDownloadRedirectIsReportedWithoutFollow(t *testing.T) {
+	media, mediaAuth := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("file-bytes"))
+	})
+	tenant := 0
+	jira, _ := redirSrv(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/_edge/") {
+			tenant++
+			return
+		}
+		http.Redirect(w, r, media.URL+"/m/1?token=secret#f", 302)
+	})
+	// No api_url: the route is unsettled.
+	c, err := client.New(&config.Config{URL: jira.URL, Email: "me@example.com", Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	n, err := c.Download("/rest/api/2/attachment/content/10001", url.Values{"redirect": {"false"}}, &buf, false)
+	var re *client.RedirectError
+	if !errors.As(err, &re) || re.Status != 302 || re.Location != media.URL+"/m/1" {
+		t.Fatalf("err = %#v", err)
+	}
+	want := "jira: GET /rest/api/2/attachment/content/10001: redirected (HTTP 302) to " + media.URL + "/m/1"
+	if err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
+	}
+	if strings.Contains(err.Error(), "secret") || n != 0 || buf.Len() != 0 {
+		t.Errorf("n=%d buf=%q err=%v", n, buf.String(), err)
+	}
+	if len(*mediaAuth) != 0 {
+		t.Errorf("the target got %d requests", len(*mediaAuth))
+	}
+	if tenant != 0 || c.JiraBase() != jira.URL {
+		t.Errorf("tenant lookups %d, base %q", tenant, c.JiraBase())
 	}
 }

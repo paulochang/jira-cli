@@ -25,7 +25,7 @@ func capabilities() []capability {
 	return []capability{
 		{Name: "read issues, projects", Commands: "issue list/view/fields, project list", perm: "BROWSE_PROJECTS"},
 		{Name: "create issues", Commands: "issue create", perm: "CREATE_ISSUES"},
-		{Name: "comment", Commands: "issue comment", perm: "ADD_COMMENTS"},
+		{Name: "comment", Commands: "issue comment --body", perm: "ADD_COMMENTS"},
 		{Name: "transition", Commands: "issue transition --to", perm: "TRANSITION_ISSUES"},
 		{Name: "assign", Commands: "issue assign", perm: "ASSIGN_ISSUES"},
 		{Name: "attach files", Commands: "issue attach", perm: "CREATE_ATTACHMENTS"},
@@ -97,21 +97,25 @@ func cmdCheck(args []string) error {
 	if u := strings.TrimRight(strings.TrimSpace(*url), "/"); u != "" {
 		if !config.SameServer(cfg.URL, u) { // saved credentials belong to the saved site
 			cfg.Token, cfg.Email, cfg.TempoToken, cfg.APIURL = "", "", "", ""
+			cfg.EmailSource, cfg.TokenSource, cfg.TempoTokenSource = "", "", ""
+			cfg.TokenShadows, cfg.TempoTokenShadows = "", ""
 		}
 		cfg.URL = u
 	}
 	if e := strings.TrimSpace(*email); e != "" {
-		cfg.Email = e
+		cfg.Email, cfg.EmailSource = e, config.SourceFlag
 	}
 	if *tokenStdin {
 		if cfg.Token, err = readTokenStdin("--token-stdin"); err != nil {
 			return err
 		}
+		cfg.TokenSource, cfg.TokenShadows = config.SourceStdin, ""
 	}
 	if *tempoStdin {
 		if cfg.TempoToken, err = readTokenStdin("--tempo-token-stdin"); err != nil {
 			return err
 		}
+		cfg.TempoTokenSource, cfg.TempoTokenShadows = config.SourceStdin, ""
 	}
 	if *url != "" || *email != "" || *tokenStdin {
 		cfg.APIURL = "" // a route found for other credentials may not fit these
@@ -136,7 +140,7 @@ func cmdCheck(args []string) error {
 		return err
 	}
 	agile := agileStatus{Allowed: true}
-	if _, err := cl.Boards("", "", 1); err != nil {
+	if _, _, err := cl.Boards("", "", 1); err != nil {
 		agile = agileStatus{Error: err.Error()}
 		var ce *client.Error
 		if errors.As(err, &ce) && ce.Status == 401 && strings.Contains(ce.Error(), "scope") {
@@ -160,6 +164,9 @@ func cmdCheck(args []string) error {
 		out := map[string]any{"user": who, "displayName": who, "accountId": str(me, "accountId"),
 			"server": cfg.URL, "route": map[string]any{"type": route, "url": cl.JiraBase()},
 			"project": *project, "capabilities": caps, "agile": agile, "tempo": tempo}
+		if creds := credentialsJSON(cfg); creds != nil {
+			out["credentials"] = creds
+		}
 		if tempoErr != nil {
 			out["tempoError"] = tempoErr.Error()
 		}
@@ -171,6 +178,12 @@ func cmdCheck(args []string) error {
 		return nil
 	}
 	fmt.Printf("site: %s\nroute: %s %s\nuser: %s (%s)\n", cfg.URL, route, cl.JiraBase(), who, str(me, "accountId"))
+	if l := jiraLoginLine(cfg); l != "" {
+		fmt.Println(l)
+	}
+	if l := tempoTokenLine(cfg); l != "" {
+		fmt.Println(l)
+	}
 	if *project != "" {
 		fmt.Println("project: " + *project)
 	} else {
@@ -188,4 +201,79 @@ func cmdCheck(args []string) error {
 	fmt.Println("note: permissions are the user's, not the token's scopes; a scoped token can still fail with \"scope does not match\"")
 	fmt.Println("note: Tempo also checks the period and account when you log time")
 	return nil
+}
+
+// credentialsJSON is the "credentials" key of check --json: where the email
+// and tokens came from, never their values. Unknown sources and an
+// unconfigured Tempo are left out. Nil when nothing is known.
+func credentialsJSON(cfg *config.Config) map[string]any {
+	jira := map[string]string{}
+	for k, v := range map[string]config.Source{"email": cfg.EmailSource, "token": cfg.TokenSource, "shadows": cfg.TokenShadows} {
+		if v != "" {
+			jira[k] = string(v)
+		}
+	}
+	out := map[string]any{}
+	if len(jira) > 0 {
+		out["jira"] = jira
+	}
+	if cfg.TempoToken != "" && cfg.TempoTokenSource != "" {
+		t := map[string]string{"token": string(cfg.TempoTokenSource)}
+		if cfg.TempoTokenShadows != "" {
+			t["shadows"] = string(cfg.TempoTokenShadows)
+		}
+		out["tempo"] = t
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// sourceNote is "env (JIRA_TOKEN; hides X)" for an environment value, else
+// the bare source.
+func sourceNote(src config.Source, envName, hides string) string {
+	if src != config.SourceEnv {
+		return string(src)
+	}
+	note := envName
+	if hides != "" {
+		note += "; hides " + hides
+	}
+	return "env (" + note + ")"
+}
+
+func jiraLoginLine(cfg *config.Config) string {
+	var parts []string
+	if cfg.EmailSource != "" {
+		parts = append(parts, "email "+sourceNote(cfg.EmailSource, "JIRA_EMAIL", ""))
+	}
+	if cfg.TokenSource != "" {
+		hides := ""
+		switch cfg.TokenShadows {
+		case config.SourceKeychain:
+			hides = "the keychain login saved by jira login"
+		case config.SourceFile:
+			hides = "the token saved in the config file"
+		}
+		parts = append(parts, "token "+sourceNote(cfg.TokenSource, "JIRA_TOKEN", hides))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "jira login: " + strings.Join(parts, ", ")
+}
+
+func tempoTokenLine(cfg *config.Config) string {
+	if cfg.TempoToken == "" || cfg.TempoTokenSource == "" {
+		return ""
+	}
+	hides := ""
+	switch cfg.TempoTokenShadows {
+	case config.SourceKeychain:
+		hides = "the keychain token saved by jira login"
+	case config.SourceFile:
+		hides = "the token saved in the config file"
+	}
+	return "tempo token: " + sourceNote(cfg.TempoTokenSource, "TEMPO_TOKEN", hides)
 }

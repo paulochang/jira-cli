@@ -26,11 +26,38 @@ Show only the fields you care about:
 jira issue view ACM-1234 --fields summary,status,fixVersions
 ```
 
+List an issue's attachments, then download some or all of them (the download plans and checks everything first, and `--dry-run` shows the plan):
+
+```
+jira issue attachments ACM-1234 --name '*.csv'
+jira attachment download --issue ACM-1234 --name '*.csv' --dir ./files
+jira attachment download 90001 90002
+```
+
+Read an issue's comments (newest 20; `--body` would post one, which is a change):
+
+```
+jira issue comment ACM-1234
+```
+
+Show what changed on an issue (newest 20 entries, or filter by field and date):
+
+```
+jira issue changelog ACM-1234 --field status --since 2026-12-01
+```
+
 Find a board and list its active sprints:
 
 ```
 jira board list --project ACM
 jira sprint list --board 123 --state active
+```
+
+Find a field ID (for example a custom field):
+
+```
+jira field list --search "story points"
+jira field list --custom --limit 0
 ```
 
 Check your Tempo hours. Tempo is the timesheet app inside Jira.
@@ -41,11 +68,34 @@ jira tempo day           # per day: required, logged and remaining hours
 jira tempo period        # the approval period (the stretch of time your timesheet is approved for) you are in, and its status
 ```
 
+The program works in two layers. The commands above are hand-written and print short output; use them when one exists. For anything else there is a generic layer: find an endpoint in the built-in index (`api search`, `api describe`), then call it (`api get`, or `api post`/`put`/`delete` for changes).
+
+Read any other Jira endpoint (a GET only) with `jira api get`. The path starts with `/rest/`. The output is pruned JSON; it stops with an outline instead of printing more than 64 KB, and `--paginate` merges the pages of a list:
+
+```
+jira api get /rest/api/2/issue/ACM-1234/remotelink
+jira api get "/rest/api/2/issue/ACM-1234/comment?maxResults=5"
+jira api get /rest/api/2/field --max-bytes 0
+```
+
+To find an endpoint, search the index of Atlassian's OpenAPI specs built into the program (no network needed), then look at its parameters:
+
+```
+jira api search remote link
+jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
+```
+
+`jira api post PATH`, `jira api put PATH` and `jira api delete PATH` change data. Put `--dry-run` on them to see the request (method, path, query, body) without sending anything; the body comes from `--input FILE` or `--input -`. To let Claude Code read freely but ask before any write, allow only the read subcommands in `.claude/settings.json` and never `Bash(jira api:*)`:
+
+```
+{ "permissions": { "allow": ["Bash(jira api get:*)", "Bash(jira api search:*)", "Bash(jira api describe:*)"] } }
+```
+
 `jira help` lists every command, and `jira <command> -h` lists the flags of one command. Add `--json` to any command when a program needs exact values instead of a table.
 
 ## Safety
 
-Reading is always safe. Commands that change something are `issue create`, `issue comment`, `issue transition --to`, `issue assign`, `issue attach`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
+Reading is always safe. Commands that change something are `issue create`, `issue comment --body`, `issue transition --to`, `issue assign`, `issue attach`, `api post`, `api put`, `api delete`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
 
 The Tempo write commands are dry runs by default. A dry run is a rehearsal: the tool reads what it needs, shows what it would book, and sends nothing. Nothing is written until you add `--apply`:
 
@@ -70,7 +120,7 @@ Jira Setup needs macOS 15 or later. Open it from Applications. It asks for three
 - A Jira API token. An API token is a long password made for programs. You create it on Atlassian's account page, and the app links to it.
 - Optionally, a Tempo API token, which you need for the `tempo` commands. You create it in Tempo's settings under API Integration.
 
-Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads).
+Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads). It also says where each credential comes from (environment, keychain or config file), and a 401 or 403 error ends with the same note, which helps when an environment variable hides your saved login.
 
 Never paste a token into a chat. Jira Setup is the place for it.
 
@@ -89,15 +139,16 @@ The tests never contact a real Jira. They use local fake servers, and any new te
 
 To run against the real site, set the environment variables `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` (and `TEMPO_TOKEN` for Tempo), for example `export JIRA_URL=https://example.atlassian.net`, or run `jira login` once. The tool never reads a `.env` file itself.
 
-Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh VERSION` produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so use a new `VERSION` whenever `skill/jira-cli/SKILL.md` changes.
+Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh` (it reads the version from the `VERSION` file) produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so raise `VERSION` (and add an entry to `CHANGELOG.md`) whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes. After the release PR is merged, `scripts/release.sh` checks them, tags the release and builds the installer.
 
 ## How the code is laid out
 
 - `cmd/jira` has the commands and everything printed to the screen, one file per command group.
 - `internal/client` is the only code that makes HTTP requests. It keeps the Jira and Tempo credentials apart so neither token can reach the other service.
+- `internal/apispec` holds the embedded index of Atlassian's OpenAPI specs behind `api search` and `api describe`.
 - `internal/config` loads settings from the config file and environment variables, and stores tokens in the macOS keychain.
 - `macos` has the Jira Setup app, a single SwiftUI file.
-- `skill/jira-cli` is the source of the Claude skill.
+- `skill/jira-cli` is the source of the Claude skill: `SKILL.md` plus `references/` with the detail it loads on demand.
 - `scripts` has the packaging script.
 - `testdata/cloud` holds sanitised Jira and Tempo responses used by the tests.
 

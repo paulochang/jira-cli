@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -45,6 +46,10 @@ func cmdIssue(args []string) error {
 		return issueAssign(rest)
 	case "attach":
 		return issueAttach(rest)
+	case "attachments":
+		return issueAttachments(rest)
+	case "changelog":
+		return issueChangelog(rest)
 	}
 	return usageError("unknown issue subcommand " + sub)
 }
@@ -52,7 +57,7 @@ func cmdIssue(args []string) error {
 func issueList(args []string) error {
 	fs, c := newFlags("issue list")
 	jql := fs.String("jql", "", "JQL query")
-	limit := fs.Int("limit", 50, "max issues (0 = all)")
+	limit := fs.Int("limit", 50, "max issues (default 50, 0 = all)")
 	fieldsFlag := fs.String("fields", "", "comma-separated Jira fields to show as columns after KEY (default status,assignee,summary)")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -85,6 +90,7 @@ func issueList(args []string) error {
 		expandMentions(cl, all) // one lookup for the whole list
 	}
 	if c.json {
+		defer printMore(moreHint(len(res.Issues), 0, res.More))
 		return c.printJSON(res)
 	}
 	if custom {
@@ -97,7 +103,7 @@ func issueList(args []string) error {
 		}
 		table(append([]string{"KEY"}, fields...), rows)
 		if res.More {
-			fmt.Fprintf(stderr, "showing the first %d issues; more match (raise --limit, 0 = all)\n", len(res.Issues))
+			printMore(moreHint(len(res.Issues), 0, res.More))
 		}
 		return nil
 	}
@@ -109,7 +115,7 @@ func issueList(args []string) error {
 	}
 	table([]string{"KEY", "STATUS", "ASSIGNEE", "SUMMARY"}, rows)
 	if res.More {
-		fmt.Fprintf(stderr, "showing the first %d issues; more match (raise --limit, 0 = all)\n", len(res.Issues))
+		printMore(moreHint(len(res.Issues), 0, res.More))
 	}
 	return nil
 }
@@ -144,16 +150,28 @@ func issueView(args []string) error {
 	fields := splitFields(*fieldsFlag)
 	custom := len(fields) > 0
 	if !custom && !c.raw {
-		fields = []string{"summary", "issuetype", "status", "priority", "assignee", "reporter", "updated", "labels", "parent", "subtasks", "issuelinks", "description"}
+		fields = []string{"summary", "issuetype", "status", "priority", "assignee", "reporter", "updated", "labels", "parent", "subtasks", "issuelinks", "description", "comment", "attachment"}
 	}
 	m, err := cl.GetIssueFields(pos[0], fields)
 	if err != nil {
 		return err
 	}
+	// Default view: keep only the counts of comments and attachments, so the
+	// bodies are neither printed nor sent through the mention lookup.
+	commentCount, attachmentCount := 0, 0
+	if !custom && !c.raw {
+		commentCount, attachmentCount = takeCounts(m)
+	}
 	if !c.raw {
 		expandMentions(cl, m)
 	}
 	if c.json {
+		if commentCount > 0 {
+			m["commentCount"] = commentCount
+		}
+		if attachmentCount > 0 {
+			m["attachmentCount"] = attachmentCount
+		}
 		return c.printJSON(m)
 	}
 	f := func(path ...string) string { return str(m, append([]string{"fields"}, path...)...) }
@@ -211,10 +229,37 @@ func issueView(args []string) error {
 				strings.ReplaceAll(s, "\n", "\n  "))
 		}
 	}
+	if commentCount > 0 || attachmentCount > 0 {
+		fmt.Printf("comments: %d, attachments: %d (jira issue comment %s, jira issue attachments %s)\n",
+			commentCount, attachmentCount, pos[0], pos[0])
+	}
 	if d, _ := get(m, "fields", "description").(string); d != "" {
 		fmt.Printf("\n%s\n", compactWiki(d))
 	}
 	return nil
+}
+
+// takeCounts removes the comment and attachment fields from an issue and
+// returns their sizes. The comment count is the envelope's total (Jira may
+// embed fewer comments than exist), falling back to the array length.
+func takeCounts(m map[string]any) (comments, attachments int) {
+	fs, _ := m["fields"].(map[string]any)
+	if fs == nil {
+		return 0, 0
+	}
+	if cm, ok := fs["comment"].(map[string]any); ok {
+		if t, ok := cm["total"].(float64); ok {
+			comments = int(t)
+		} else if l, ok := cm["comments"].([]any); ok {
+			comments = len(l)
+		}
+	}
+	if l, ok := fs["attachment"].([]any); ok {
+		attachments = len(l)
+	}
+	delete(fs, "comment")
+	delete(fs, "attachment")
+	return
 }
 
 // parseExtra turns ID=VALUE pairs into a field map. VALUE is decoded as JSON
@@ -374,25 +419,82 @@ func issueFields(args []string) error {
 
 func issueComment(args []string) error {
 	fs, c := newFlags("issue comment")
-	body := fs.String("body", "", "comment text (wiki markup)")
+	body := fs.String("body", "", "post this comment (wiki markup); without --body the command only lists comments")
+	limit := fs.Int("limit", 20, "newest comments to list (0 = all)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	if err := needArgs(pos, 1, "issue comment KEY --body B"); err != nil {
+	posting, limitSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		posting = posting || f.Name == "body"
+		limitSet = limitSet || f.Name == "limit"
+	})
+	if err := needArgs(pos, 1, "issue comment KEY [--body B] [--limit N]"); err != nil {
 		return err
 	}
-	if *body == "" {
-		return usageError("issue comment: --body is required")
+	if posting {
+		if *body == "" {
+			return usageError("issue comment: --body must not be empty")
+		}
+		if limitSet {
+			return usageError("issue comment: --limit only applies when listing (no --body)")
+		}
+		cl, err := c.client()
+		if err != nil {
+			return err
+		}
+		if err := cl.AddComment(pos[0], *body); err != nil {
+			return err
+		}
+		return done(c, map[string]any{"key": pos[0], "commented": true}, "commented on "+pos[0])
+	}
+	if *limit < 0 {
+		return usageError("issue comment: --limit must be >= 0")
 	}
 	cl, err := c.client()
 	if err != nil {
 		return err
 	}
-	if err := cl.AddComment(pos[0], *body); err != nil {
+	// Newest first, so --limit keeps the newest; printed oldest to newest.
+	q := url.Values{"orderBy": {"-created"}}
+	res, err := cl.PagesRaw("/rest/api/2/issue/"+url.PathEscape(pos[0])+"/comment", q, *limit)
+	if err != nil {
 		return err
 	}
-	return done(c, map[string]any{"key": pos[0], "commented": true}, "commented on "+pos[0])
+	var list []any
+	if res.Paged {
+		list, _ = res.Body.(map[string]any)[res.Key].([]any)
+	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+	if list == nil {
+		list = []any{}
+	}
+	if !c.raw {
+		expandMentions(cl, list)
+	}
+	if c.json {
+		if err := c.printJSON(list); err != nil {
+			return err
+		}
+	} else {
+		for _, e := range entries(list) {
+			for i, l := range strings.Split(e, "\n") {
+				switch {
+				case i == 0:
+					fmt.Println(l)
+				case l == "":
+					fmt.Println()
+				default:
+					fmt.Printf("  %s\n", l)
+				}
+			}
+		}
+	}
+	printMore(moreHint(len(list), res.Total, res.More))
+	return nil
 }
 
 func issueTransition(args []string) error {
@@ -405,11 +507,16 @@ func issueTransition(args []string) error {
 	if err := needArgs(pos, 1, "issue transition KEY [--to NAME_OR_ID]"); err != nil {
 		return err
 	}
+	toSet := false
+	fs.Visit(func(f *flag.Flag) { toSet = toSet || f.Name == "to" })
+	if toSet && *to == "" {
+		return usageError("issue transition: --to must not be empty")
+	}
 	cl, err := c.client()
 	if err != nil {
 		return err
 	}
-	if *to != "" {
+	if toSet {
 		if err := cl.Transition(pos[0], *to); err != nil {
 			return err
 		}

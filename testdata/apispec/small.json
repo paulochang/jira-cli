@@ -1,0 +1,54 @@
+{
+  "openapi": "3.0.1",
+  "info": {"title": "Small test API", "version": "9.9.9"},
+  "paths": {
+    "/rest/api/2/thing/{thingId}": {
+      "parameters": [{"name": "thingId", "in": "path", "required": true, "schema": {"type": "string"}}],
+      "get": {
+        "summary": "Get thing", "operationId": "getThing", "tags": ["Things"],
+        "parameters": [
+          {"$ref": "#/components/parameters/expand"},
+          {"name": "thingId", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}}
+        ]
+      },
+      "put": {
+        "summary": "Update thing", "operationId": "updateThing", "tags": ["Things"],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ThingInput"}}}}
+      },
+      "delete": {"summary": "Delete thing", "operationId": "deleteThing", "tags": ["Things"], "deprecated": true}
+    },
+    "/rest/api/2/thing/special": {
+      "get": {"summary": "Get the special thing", "operationId": "getSpecial", "tags": ["Things"]}
+    },
+    "/rest/api/2/thing/{thingId}/part/{partId}": {
+      "get": {"summary": "Get a part", "operationId": "getPart", "tags": ["Parts"]}
+    },
+    "/rest/api/2/thing/special/part/{partId}": {
+      "get": {"summary": "Get a part of the special thing", "operationId": "getSpecialPart", "tags": ["Parts"]}
+    },
+    "/rest/api/2/things": {
+      "post": {
+        "summary": "Create things", "operationId": "createThings", "tags": ["Things"],
+        "requestBody": {"content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ThingInput"}}}}}
+      },
+      "get": {
+        "summary": "Search things", "operationId": "searchThings", "tags": ["Things"],
+        "parameters": [{"name": "ids", "in": "query", "schema": {"type": "array", "items": {"type": "string"}}}]
+      }
+    }
+  },
+  "components": {
+    "parameters": {"expand": {"name": "expand", "in": "query", "description": "more", "schema": {"type": "string"}}},
+    "schemas": {
+      "ThingInput": {
+        "type": "object", "required": ["name"],
+        "properties": {
+          "name": {"type": "string"},
+          "owner": {"$ref": "#/components/schemas/Owner"},
+          "labels": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "Owner": {"type": "object", "properties": {"deep": {"type": "string"}}}
+    }
+  }
+}

@@ -216,7 +216,7 @@ func TestScopeErrorOnTheGatewayKeepsTheRoute(t *testing.T) {
 		io.WriteString(w, `{"code":401,"message":"Unauthorized; scope does not match"}`)
 	})
 	c := newCloudClient(t, site.URL, "")
-	_, err := c.Boards("", "", 1)
+	_, _, err := c.Boards("", "", 1)
 	if err == nil || !strings.Contains(err.Error(), "token lacks the scope for this API (recreate the API token with the needed scopes)") ||
 		strings.Contains(err.Error(), "check token/credentials") {
 		t.Errorf("err = %v", err)
