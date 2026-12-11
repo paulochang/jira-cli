@@ -407,8 +407,13 @@ func TestNoBulkRequestWithoutMentions(t *testing.T) {
 
 func TestMentionsInJSONButNotRaw(t *testing.T) {
 	out, _, err := runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "view", "K-1", "--json")
-	if err != nil || !strings.Contains(out, "@Ann A and @Bob B") || !strings.Contains(out, `thanks @Ann A`) {
+	if err != nil || !strings.Contains(out, "@Ann A and @Bob B") || strings.Contains(out, "thanks") {
 		t.Errorf("json: %q err %v", out, err)
+	}
+	// comment bodies are only in the JSON when asked for
+	out, _, err = runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "view", "K-1", "--json", "--fields", "comment")
+	if err != nil || !strings.Contains(out, `thanks @Ann A`) {
+		t.Errorf("json comment: %q err %v", out, err)
 	}
 	out, calls, err := runCLI(t, mentionServer(200, bulkAB, mentionIssue()), "issue", "view", "K-1", "--raw")
 	if err != nil || !strings.Contains(out, "[~accountid:"+mentionA+"]") || strings.Contains(out, "@Ann") {

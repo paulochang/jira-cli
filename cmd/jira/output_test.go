@@ -430,3 +430,50 @@ func TestIssueListFieldsJoinsEntries(t *testing.T) {
 		t.Errorf("out %q err %v, want %q", out, err, want)
 	}
 }
+
+func TestIssueViewCommentAttachmentLine(t *testing.T) {
+	body := `{"key":"ACM-5","fields":{"summary":"S","description":"Desc",
+		"comment":{"comments":[{"body":"SECRET BODY","author":{"displayName":"A"}}],"maxResults":1,"startAt":0,"total":7},
+		"attachment":[{"id":"1","filename":"a.txt"},{"id":"2","filename":"b.txt"}]}}`
+	out, calls, err := runCLI(t, okJSON(body), "issue", "view", "ACM-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"comment", "attachment"} {
+		if !strings.Contains(calls[0].RawQuery, f) {
+			t.Errorf("fields query %q lacks %s", calls[0].RawQuery, f)
+		}
+	}
+	// total (7) wins over the one embedded comment
+	want := "comments: 7, attachments: 2 (jira issue comment ACM-5, jira issue attachments ACM-5)\n\nDesc"
+	if !strings.Contains(out, want) || strings.Contains(out, "SECRET BODY") {
+		t.Errorf("view:\n%q", out)
+	}
+	// absent when both counts are zero
+	out, _, err = runCLI(t, okJSON(`{"key":"ACM-5","fields":{"summary":"S","comment":{"comments":[],"total":0},"attachment":[]}}`), "issue", "view", "ACM-5")
+	if err != nil || strings.Contains(out, "comments:") {
+		t.Errorf("line printed for zero counts: %q %v", out, err)
+	}
+}
+
+func TestIssueViewDefaultJSONCounts(t *testing.T) {
+	body := `{"key":"ACM-5","fields":{"summary":"S",
+		"comment":{"comments":[{"body":"SECRET BODY"}],"total":7},
+		"attachment":[{"id":"1","filename":"a.txt"}]}}`
+	out, _, err := runCLI(t, okJSON(body), "issue", "view", "ACM-5", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "SECRET BODY") || strings.Contains(out, "a.txt") || !strings.Contains(out, `"commentCount":7`) || !strings.Contains(out, `"attachmentCount":1`) {
+		t.Errorf("json: %s", out)
+	}
+	out, _, err = runCLI(t, okJSON(`{"key":"ACM-5","fields":{"summary":"S","comment":{"comments":[],"total":0},"attachment":[]}}`), "issue", "view", "ACM-5", "--json")
+	if err != nil || strings.Contains(out, "Count") {
+		t.Errorf("zero counts in json: %q %v", out, err)
+	}
+	// --raw sends no fields and keeps Jira's body
+	out, calls, err := runCLI(t, okJSON(body), "issue", "view", "ACM-5", "--raw")
+	if err != nil || calls[0].RawQuery != "" && strings.Contains(calls[0].RawQuery, "fields") || !strings.Contains(out, "SECRET BODY") {
+		t.Errorf("raw: %q %q %v", calls[0].RawQuery, out, err)
+	}
+}

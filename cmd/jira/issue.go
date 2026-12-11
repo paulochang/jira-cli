@@ -146,16 +146,28 @@ func issueView(args []string) error {
 	fields := splitFields(*fieldsFlag)
 	custom := len(fields) > 0
 	if !custom && !c.raw {
-		fields = []string{"summary", "issuetype", "status", "priority", "assignee", "reporter", "updated", "labels", "parent", "subtasks", "issuelinks", "description"}
+		fields = []string{"summary", "issuetype", "status", "priority", "assignee", "reporter", "updated", "labels", "parent", "subtasks", "issuelinks", "description", "comment", "attachment"}
 	}
 	m, err := cl.GetIssueFields(pos[0], fields)
 	if err != nil {
 		return err
 	}
+	// Default view: keep only the counts of comments and attachments, so the
+	// bodies are neither printed nor sent through the mention lookup.
+	commentCount, attachmentCount := 0, 0
+	if !custom && !c.raw {
+		commentCount, attachmentCount = takeCounts(m)
+	}
 	if !c.raw {
 		expandMentions(cl, m)
 	}
 	if c.json {
+		if commentCount > 0 {
+			m["commentCount"] = commentCount
+		}
+		if attachmentCount > 0 {
+			m["attachmentCount"] = attachmentCount
+		}
 		return c.printJSON(m)
 	}
 	f := func(path ...string) string { return str(m, append([]string{"fields"}, path...)...) }
@@ -213,10 +225,37 @@ func issueView(args []string) error {
 				strings.ReplaceAll(s, "\n", "\n  "))
 		}
 	}
+	if commentCount > 0 || attachmentCount > 0 {
+		fmt.Printf("comments: %d, attachments: %d (jira issue comment %s, jira issue attachments %s)\n",
+			commentCount, attachmentCount, pos[0], pos[0])
+	}
 	if d, _ := get(m, "fields", "description").(string); d != "" {
 		fmt.Printf("\n%s\n", compactWiki(d))
 	}
 	return nil
+}
+
+// takeCounts removes the comment and attachment fields from an issue and
+// returns their sizes. The comment count is the envelope's total (Jira may
+// embed fewer comments than exist), falling back to the array length.
+func takeCounts(m map[string]any) (comments, attachments int) {
+	fs, _ := m["fields"].(map[string]any)
+	if fs == nil {
+		return 0, 0
+	}
+	if cm, ok := fs["comment"].(map[string]any); ok {
+		if t, ok := cm["total"].(float64); ok {
+			comments = int(t)
+		} else if l, ok := cm["comments"].([]any); ok {
+			comments = len(l)
+		}
+	}
+	if l, ok := fs["attachment"].([]any); ok {
+		attachments = len(l)
+	}
+	delete(fs, "comment")
+	delete(fs, "attachment")
+	return
 }
 
 // parseExtra turns ID=VALUE pairs into a field map. VALUE is decoded as JSON
