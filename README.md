@@ -95,16 +95,18 @@ jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
 
 ## Safety
 
-Reading is always safe. Commands that change something are `issue create`, `issue comment --body`, `issue transition --to`, `issue assign`, `issue attach`, `api post`, `api put`, `api delete`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
+Reading is always safe. Commands that change something are `issue create`, `issue comment --body`, `issue transition --to`, `issue assign`, `issue attach` and the three `tempo` writes, all with `--apply`, plus `api post`, `api put`, `api delete` and `login`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
 
 `attachment download` changes nothing in Jira. It writes files to disk atomically and never over an existing file without `--force`.
 
-The Tempo write commands are dry runs by default. A dry run is a rehearsal: the tool reads what it needs, shows what it would book, and sends nothing. Nothing is written until you add `--apply`:
+The Jira issue writes and the Tempo write commands are dry runs by default. A dry run is a rehearsal: the tool reads what it needs, shows what it would do, and sends nothing. Nothing is written until you add `--apply`:
 
 ```
 jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code review"
 jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code review" --apply
 ```
+
+The Jira writes work the same way: `jira issue transition ACM-1234 --to Done` prints `would transition ACM-1234: ...` and says `dry run: add --apply to write` on stderr, and `--apply` does it.
 
 Check the first output before you run the second. The tool warns, and doesn't refuse, when a day goes over its required hours or falls on a non-working day. It still skips entries that are already logged and asks for `--force` before writing into a period that is no longer open (the dry run only warns about that).
 
@@ -122,7 +124,7 @@ Jira Setup needs macOS 15 or later. Open it from Applications. It asks for three
 - A Jira API token. An API token is a long password made for programs. You create it on Atlassian's account page, and the app links to it.
 - Optionally, a Tempo API token, which you need for the `tempo` commands. You create it in Tempo's settings under API Integration.
 
-Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads). It also says where each credential comes from (environment, keychain or config file), and a 401 or 403 error ends with the same note, which helps when an environment variable hides your saved login.
+Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads; it exits 1 when something you configured fails). It also says where each credential comes from (environment, keychain or config file), and a 401 or 403 error ends with the same note, which helps when an environment variable hides your saved login.
 
 Never paste a token into a chat. Jira Setup is the place for it.
 

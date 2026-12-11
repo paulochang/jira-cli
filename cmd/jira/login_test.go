@@ -31,8 +31,9 @@ func seed(t *testing.T, s string) {
 func origin() string { return config.Origin(os.Getenv("JIRA_URL")) }
 
 func TestLoginVerifiesAndSaves(t *testing.T) {
+	withStdin(t, " pat-123 ")
 	out, calls, err := runCLI(t, okJSON(`{"accountId":"a1","displayName":"Ann"}`),
-		"login", "--url", "{{URL}}/", "--email", " ann@example.com ", "--token", " pat-123 ", "--insecure")
+		"login", "--url", "{{URL}}/", "--email", " ann@example.com ", "--token-stdin", "--insecure")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,10 +57,11 @@ func TestLoginVerifiesAndSaves(t *testing.T) {
 }
 
 func TestLoginWithBadCredentialsSavesNothing(t *testing.T) {
+	withStdin(t, "bad")
 	_, _, err := runCLI(t, func(c call, w http.ResponseWriter) {
 		w.WriteHeader(401)
 		io.WriteString(w, `{"message":"Unauthorized"}`)
-	}, "login", "--url", "{{URL}}", "--email", "a@x", "--token", "bad")
+	}, "login", "--url", "{{URL}}", "--email", "a@x", "--token-stdin")
 	if err == nil || !strings.Contains(err.Error(), "login failed, nothing saved") || !strings.Contains(err.Error(), "HTTP 401") {
 		t.Fatalf("err = %v", err)
 	}
@@ -77,6 +79,7 @@ func TestLoginResolvesTheGatewayAndSavesAPIURL(t *testing.T) {
 	client.GatewayBase = gw.URL + "/ex/jira"
 	t.Cleanup(func() { client.GatewayBase = old })
 
+	withStdin(t, "scoped")
 	out, calls, err := runCLI(t, func(c call, w http.ResponseWriter) {
 		if c.Path == "/_edge/tenant_info" {
 			io.WriteString(w, `{"cloudId":"cid-1"}`)
@@ -84,7 +87,7 @@ func TestLoginResolvesTheGatewayAndSavesAPIURL(t *testing.T) {
 		}
 		w.WriteHeader(401)
 		io.WriteString(w, `{"message":"Unauthorized"}`)
-	}, "login", "--url", "{{URL}}", "--email", "a@x", "--token", "scoped")
+	}, "login", "--url", "{{URL}}", "--email", "a@x", "--token-stdin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +107,9 @@ func TestLoginResolvesTheGatewayAndSavesAPIURL(t *testing.T) {
 
 func TestLoginStoresTokenInKeychain(t *testing.T) {
 	kc := useFakeKeychain(t)
-	out, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "a@x", "--token", "pat-1", "--tempo-token", "tp-1")
+	seed(t, `{"url":"{{URL}}","email":"a@x","token":"pat-1"}`)
+	withStdin(t, "tp-1")
+	out, _, err := runCLI(t, nil, "login", "--tempo-token-stdin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +188,8 @@ func TestLoginJiraTokenOnSameSiteKeepsTheTempoToken(t *testing.T) {
 	kc := useFakeKeychain(t)
 	primeRun = func(u string) { kc[config.Origin(u)] = "old"; kc["tempo:"+config.Origin(u)] = "keep-me" }
 	seed(t, `{"url":"{{URL}}","email":"a@x","token_in_keychain":true,"tempo_token_in_keychain":true}`)
-	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--token", "new"); err != nil {
+	withStdin(t, "new")
+	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--token-stdin"); err != nil {
 		t.Fatal(err)
 	}
 	if kc[origin()] != "new" || kc["tempo:"+origin()] != "keep-me" {
@@ -199,7 +205,8 @@ func TestLoginNewSiteDropsEverythingSaved(t *testing.T) {
 	kc["https://a.example.com"] = "a-pat"
 	kc["tempo:https://a.example.com"] = "a-tempo"
 	seed(t, `{"url":"https://a.example.com","api_url":"https://api.atlassian.com/ex/jira/old","email":"old@x","token_in_keychain":true,"tempo_token_in_keychain":true,"insecure":true,"ca_file":"/etc/a-ca.pem"}`)
-	_, calls, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "new@x", "--token", "b-pat")
+	withStdin(t, "b-pat")
+	_, calls, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "new@x", "--token-stdin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,8 +230,8 @@ func TestLoginNewSiteDropsEverythingSaved(t *testing.T) {
 func TestLoginNewSiteNeedsEmailAndToken(t *testing.T) {
 	seed(t, `{"url":"https://a.example.com","email":"old@x","token":"a-pat","tempo_token":"a-tempo"}`)
 	// No email and no way to ask for one: a usage error, and nothing changes.
-	withStdin(t, "")
-	_, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--token", "b")
+	withStdin(t, "b")
+	_, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--token-stdin")
 	if !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "--email") {
 		t.Fatalf("err = %v", err)
 	}
@@ -235,14 +242,16 @@ func TestLoginNewSiteNeedsEmailAndToken(t *testing.T) {
 
 func TestLoginNewSiteDropsInsecureAndCAFileUnlessPassedAgain(t *testing.T) {
 	seed(t, `{"url":"https://a.example.com","email":"e@x","token":"t","insecure":true,"ca_file":"/etc/a-ca.pem"}`)
-	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "e@x", "--token", "P"); err != nil {
+	withStdin(t, "P")
+	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "e@x", "--token-stdin"); err != nil {
 		t.Fatal(err)
 	}
 	if s := readSavedConfig(t); s["insecure"] != nil || s["ca_file"] != nil {
 		t.Errorf("saved = %v", s)
 	}
 	seed(t, `{"url":"https://a.example.com","email":"e@x","token":"t"}`)
-	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "e@x", "--token", "P", "--insecure"); err != nil {
+	withStdin(t, "P")
+	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "e@x", "--token-stdin", "--insecure"); err != nil {
 		t.Fatal(err)
 	}
 	if s := readSavedConfig(t); s["insecure"] != true {
@@ -286,14 +295,11 @@ func TestLoginUsageErrors(t *testing.T) {
 		stdin string
 		args  []string
 	}{
-		{"pat\n", []string{"--token-stdin", "--token", "x"}},
-		{"pat\n", []string{"--tempo-token-stdin", "--tempo-token", "x"}},
 		{"pat\n", []string{"--token-stdin", "--tempo-token-stdin"}},
 		{" \n", []string{"--url", "{{URL}}", "--email", "a@x", "--token-stdin"}},
 		{" \n", []string{"--url", "{{URL}}", "--email", "a@x", "--tempo-token-stdin"}},
-		{"", []string{"--url", "{{URL}}", "--email", "", "--token", "t"}},
-		{"", []string{"--url", "{{URL}}", "--email", "a@x", "--tempo-token", " "}},
-		{"", []string{"https://j.example.com", "--token", "t"}},
+		{"t\n", []string{"--url", "{{URL}}", "--email", "", "--token-stdin"}},
+		{"t\n", []string{"https://j.example.com", "--token-stdin"}},
 		{"", []string{"--url", "{{URL}}", "--email", "a@x"}}, // no token and nothing to read one from
 	} {
 		withStdin(t, tc.stdin)
@@ -306,8 +312,9 @@ func TestLoginUsageErrors(t *testing.T) {
 		}
 		noConfigWritten(t)
 	}
-	// The Server-era flags are gone.
-	for _, f := range []string{"--user", "--password"} {
+	// The Server-era flags and the argv token flags are gone: a token on the
+	// command line would show in the process list.
+	for _, f := range []string{"--user", "--password", "--token", "--tempo-token"} {
 		_, _, err := runCLI(t, nil, "login", f, "x")
 		if !errors.As(err, new(flagError)) {
 			t.Errorf("%s: err = %v, want a flag error", f, err)
@@ -366,7 +373,9 @@ func TestLoginKeychainFailureKeepsTokenInFile(t *testing.T) {
 	old := stderr
 	stderr = &b
 	t.Cleanup(func() { stderr = old })
-	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "a@x", "--token", "pat", "--tempo-token", "tp"); err != nil {
+	seed(t, `{"url":"{{URL}}","email":"a@x","token":"pat"}`)
+	withStdin(t, "tp")
+	if _, _, err := runCLI(t, nil, "login", "--tempo-token-stdin"); err != nil {
 		t.Fatal(err)
 	}
 	if s := readSavedConfig(t); s["token"] != "pat" || s["tempo_token"] != "tp" || s["token_in_keychain"] != nil || s["tempo_token_in_keychain"] != nil {
@@ -387,7 +396,8 @@ func TestLoginSavesAbsoluteCAFile(t *testing.T) {
 	if err := os.WriteFile("corp-ca.pem", pemBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "a@x", "--token", "t", "--ca-file", "./corp-ca.pem"); err != nil {
+	withStdin(t, "t")
+	if _, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "a@x", "--token-stdin", "--ca-file", "./corp-ca.pem"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := readSavedConfig(t)["ca_file"].(string)
@@ -395,7 +405,8 @@ func TestLoginSavesAbsoluteCAFile(t *testing.T) {
 		t.Fatalf("ca_file = %q, want absolute path to corp-ca.pem", got)
 	}
 	// A missing file is a clear error and nothing is saved over it.
-	_, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "a@x", "--token", "t", "--ca-file", "./nope.pem")
+	withStdin(t, "t")
+	_, _, err := runCLI(t, nil, "login", "--url", "{{URL}}", "--email", "a@x", "--token-stdin", "--ca-file", "./nope.pem")
 	if err == nil || !strings.Contains(err.Error(), "--ca-file") {
 		t.Fatalf("err = %v", err)
 	}
@@ -413,7 +424,8 @@ func TestLoginExplicitInsecureFalseAndEmptyCAFileClear(t *testing.T) {
 }
 
 func TestLoginRequiresHTTPS(t *testing.T) {
-	_, calls, err := runCLI(t, nil, "login", "--url", "http://x.example.com", "--email", "a@x", "--token", "t")
+	withStdin(t, "t")
+	_, calls, err := runCLI(t, nil, "login", "--url", "http://x.example.com", "--email", "a@x", "--token-stdin")
 	if !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "--url") || len(calls) != 0 {
 		t.Fatalf("err = %v", err)
 	}

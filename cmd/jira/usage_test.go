@@ -22,8 +22,8 @@ func TestParseTerminator(t *testing.T) {
 		{[]string{"--", "ACM-1", "-notes.txt"}, []string{"ACM-1", "-notes.txt"}, false},
 		{[]string{"ACM-1", "--json", "--", "-x"}, []string{"ACM-1", "-x"}, true},
 		{[]string{"--", "ACM-1", "--json"}, []string{"ACM-1", "--json"}, false},
-		// "--" as a flag value is not a terminator
-		{[]string{"--ca-file", "--", "ACM-1", "--json"}, []string{"ACM-1"}, true},
+		// "--" as a flag value (the = form) is not a terminator
+		{[]string{"--ca-file=--", "ACM-1", "--json"}, []string{"ACM-1"}, true},
 		{[]string{"--raw", "A"}, []string{"A"}, true},
 	}
 	for _, tc := range cases {
@@ -32,6 +32,15 @@ func TestParseTerminator(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(pos, tc.pos) || c.json != tc.json {
 			t.Errorf("%v: pos=%q json=%v err=%v, want %q json=%v", tc.args, pos, c.json, err, tc.pos, tc.json)
 		}
+	}
+}
+
+// A separate value that starts with "-" is a usage error, "--" included.
+func TestParseRejectsDashValue(t *testing.T) {
+	fs, _ := newFlags("t")
+	_, err := parse(fs, []string{"--ca-file", "--", "ACM-1"})
+	if !errors.As(err, new(usageError)) || !strings.Contains(err.Error(), "--ca-file needs a value; to pass one that starts with -, write --ca-file=VALUE") {
+		t.Errorf("err = %v", err)
 	}
 }
 
@@ -136,7 +145,7 @@ func TestMeServerinfoRejectArgs(t *testing.T) {
 }
 
 func TestIssueAssignUserAndUnassignConflict(t *testing.T) {
-	_, calls, err := runCLI(t, nil, "issue", "assign", "ACM-1", "--user", "jdoe", "--unassign")
+	_, calls, err := runCLI(t, nil, "issue", "assign", "ACM-1", "--user", "jdoe", "--unassign", "--apply")
 	if !errors.As(err, new(usageError)) {
 		t.Fatalf("err = %v, want usageError", err)
 	}

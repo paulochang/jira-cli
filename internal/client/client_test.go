@@ -233,7 +233,7 @@ func TestTransitionByName(t *testing.T) {
 		w.WriteHeader(204)
 	}
 	c, reqs := newServer(t, handler)
-	if err := c.Transition("ABC-1", "start progress"); err != nil {
+	if err := transition(c, "ABC-1", "start progress"); err != nil {
 		t.Fatal(err)
 	}
 	if len(*reqs) != 2 {
@@ -252,7 +252,7 @@ func TestTransitionByName(t *testing.T) {
 
 	// by ID
 	c, reqs = newServer(t, handler)
-	if err := c.Transition("ABC-1", "21"); err != nil {
+	if err := transition(c, "ABC-1", "21"); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual((*reqs)[1].json(t), map[string]any{"transition": map[string]any{"id": "21"}}) {
@@ -261,7 +261,7 @@ func TestTransitionByName(t *testing.T) {
 
 	// unknown
 	c, reqs = newServer(t, handler)
-	err := c.Transition("ABC-1", "Nope")
+	err := transition(c, "ABC-1", "Nope")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -284,7 +284,7 @@ func TestTransitionAmbiguousName(t *testing.T) {
 		w.WriteHeader(204)
 	}
 	c, reqs := newServer(t, handler)
-	err := c.Transition("ABC-1", "DONE")
+	err := transition(c, "ABC-1", "DONE")
 	if err == nil {
 		t.Fatal("expected ambiguity error")
 	}
@@ -299,7 +299,7 @@ func TestTransitionAmbiguousName(t *testing.T) {
 
 	// the ID of one of the ambiguous transitions still works
 	c, reqs = newServer(t, handler)
-	if err := c.Transition("ABC-1", "41"); err != nil {
+	if err := transition(c, "ABC-1", "41"); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual((*reqs)[1].json(t), map[string]any{"transition": map[string]any{"id": "41"}}) {
@@ -1252,4 +1252,13 @@ func TestDownloadRedirectIsReportedWithoutFollow(t *testing.T) {
 	if tenant != 0 || c.JiraBase() != jira.URL {
 		t.Errorf("tenant lookups %d, base %q", tenant, c.JiraBase())
 	}
+}
+
+// transition is FindTransition followed by DoTransition, as `issue transition --apply` does.
+func transition(c *client.Client, key, nameOrID string) error {
+	tr, err := c.FindTransition(key, nameOrID)
+	if err != nil {
+		return err
+	}
+	return c.DoTransition(key, tr.ID)
 }

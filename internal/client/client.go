@@ -161,8 +161,6 @@ func tokenPhrase(env string, src, shadows config.Source, keychain, shadowedKeych
 		return keychain
 	case config.SourceFile:
 		return "token from the config file"
-	case config.SourceFlag:
-		return "token from --token"
 	case config.SourceStdin:
 		return "token from stdin"
 	}

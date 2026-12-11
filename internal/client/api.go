@@ -158,11 +158,12 @@ func (c *Client) Transitions(key string) ([]Transition, error) {
 	return out.Transitions, err
 }
 
-// Transition moves an issue by transition name or ID (case-insensitive name match).
-func (c *Client) Transition(key, nameOrID string) error {
+// FindTransition resolves a transition name or ID (an exact ID wins; names
+// match case-insensitively) among the issue's current transitions.
+func (c *Client) FindTransition(key, nameOrID string) (Transition, error) {
 	ts, err := c.Transitions(key)
 	if err != nil {
-		return err
+		return Transition{}, err
 	}
 	var matches []Transition
 	for _, t := range ts {
@@ -176,12 +177,15 @@ func (c *Client) Transition(key, nameOrID string) error {
 	}
 	switch len(matches) {
 	case 0:
-		return fmt.Errorf("no transition %q for %s (available: %s)", nameOrID, key, describeTransitions(ts, false))
+		return Transition{}, fmt.Errorf("no transition %q for %s (available: %s)", nameOrID, key, describeTransitions(ts, false))
 	case 1:
-	default:
-		return fmt.Errorf("transition %q is ambiguous for %s: %s; pass the ID to --to", nameOrID, key, describeTransitions(matches, true))
+		return matches[0], nil
 	}
-	id := matches[0].ID
+	return Transition{}, fmt.Errorf("transition %q is ambiguous for %s: %s; pass the ID to --to", nameOrID, key, describeTransitions(matches, true))
+}
+
+// DoTransition performs the transition with the given ID.
+func (c *Client) DoTransition(key, id string) error {
 	body := map[string]any{"transition": map[string]string{"id": id}}
 	return c.Do("POST", "/rest/api/2/issue/"+url.PathEscape(key)+"/transitions", nil, body, nil)
 }

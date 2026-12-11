@@ -181,6 +181,9 @@ struct Failure: Error, CustomStringConvertible {
 
 func runCheck(_ args: [String], _ input: String = "") async throws -> Check {
     let r = await run(jira, ["check", "--json"] + args, input)
+    // `check` exits 1 when a configured item fails (Tempo rejected, no board access) but still
+    // prints the full report; only a run without a report (bad login, no jira) is an error.
+    if let c = try? JSONDecoder().decode(Check.self, from: Data(r.out.utf8)) { return c }
     guard r.ok else { throw Failure(r.err) }
     return try JSONDecoder().decode(Check.self, from: Data(r.out.utf8))
 }
