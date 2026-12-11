@@ -41,6 +41,14 @@ jira tempo day           # per day: required, logged and remaining hours
 jira tempo period        # the approval period (the stretch of time your timesheet is approved for) you are in, and its status
 ```
 
+Read any other Jira endpoint (a GET only) with `jira api get`. The path starts with `/rest/`. The output is pruned JSON; it stops with an outline instead of printing more than 64 KB, and `--paginate` merges the pages of a list:
+
+```
+jira api get /rest/api/2/issue/ACM-1234/remotelink
+jira api get "/rest/api/2/issue/ACM-1234/comment?maxResults=5"
+jira api get /rest/api/2/field --max-bytes 0
+```
+
 `jira help` lists every command, and `jira <command> -h` lists the flags of one command. Add `--json` to any command when a program needs exact values instead of a table.
 
 ## Safety

@@ -90,7 +90,7 @@ func loadInventory(t *testing.T) *inventory {
 			in.tops = append(in.tops, c)
 		}
 	}
-	subs := map[string][]string{"issue": funcStrings(files, "cmdIssue", true), "tempo": funcStrings(files, "cmdTempo", true)}
+	subs := map[string][]string{"issue": funcStrings(files, "cmdIssue", true), "tempo": funcStrings(files, "cmdTempo", true), "api": funcStrings(files, "cmdAPI", true)}
 	for _, g := range []string{"project", "board", "sprint"} {
 		subs[g] = funcStrings(files, "subcommand", false)
 	}
@@ -362,5 +362,18 @@ func TestEnvironmentLine(t *testing.T) {
 		if !listed[v] {
 			t.Errorf("main.go usage Environment: line lacks %s, which the code reads", v)
 		}
+	}
+}
+
+// TestMoreHintInSkill pins moreHint's wording against SKILL.md.
+func TestMoreHintInSkill(t *testing.T) {
+	skill := readDoc(t, skillDoc)
+	for _, h := range []string{moreHint(20, 312, true), moreHint(50, 0, true)} {
+		if !strings.Contains(skill, h) {
+			t.Errorf("SKILL.md lacks the stderr line %q", h)
+		}
+	}
+	if moreHint(5, 5, false) != "" {
+		t.Error("moreHint prints something when nothing was cut off")
 	}
 }

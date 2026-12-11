@@ -42,6 +42,7 @@ Commands:
   tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
   tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (at least one of --hours, --comment, --account; dry run unless --apply)
   tempo delete ID [--force] [--apply]   (dry run unless --apply)
+  api get PATH [--paginate] [--limit N] [--max-bytes N]   (GET any /rest/ path; pruned JSON, --raw verbatim; --limit needs --paginate)
 
 USER is me, an accountId, an email or a display name; reads accept a single partial name, writes (issue create --assignee, issue assign --user) need it exact; ambiguous is an error listing the candidates.
 All commands accept --json (pruned; check's is never pruned), --raw (JSON without pruning), --insecure and --ca-file.
@@ -260,6 +261,8 @@ func run(args []string) error {
 		return cmdSprint(rest)
 	case "tempo":
 		return cmdTempo(rest)
+	case "api":
+		return cmdAPI(rest)
 	}
 	return usageError("unknown command " + cmd)
 }
