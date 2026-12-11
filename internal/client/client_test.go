@@ -755,9 +755,9 @@ func TestUserEndpoints(t *testing.T) {
 	}
 	for i, want := range []struct{ path, query string }{
 		{"/rest/api/2/user", "accountId=557058%3Ax"},
-		{"/rest/api/2/user/search", "maxResults=1000&query=Ann+B"},
-		{"/rest/api/2/user/assignable/search", "issueKey=ACM-1&maxResults=1000&query=ann"},
-		{"/rest/api/2/user/assignable/search", "maxResults=1000&project=ACM&query=ann"},
+		{"/rest/api/2/user/search", "query=Ann+B"},
+		{"/rest/api/2/user/assignable/search", "issueKey=ACM-1&query=ann"},
+		{"/rest/api/2/user/assignable/search", "project=ACM&query=ann"},
 	} {
 		r := (*reqs)[i]
 		if r.Method != "GET" || r.Path != want.path || r.RawQuery != want.query {

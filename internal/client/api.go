@@ -327,13 +327,13 @@ func (c *Client) UserByAccountID(accountID string) (map[string]any, error) {
 // SearchUsers finds users whose display name or (visible) email matches query.
 func (c *Client) SearchUsers(query string) ([]map[string]any, error) {
 	var out []map[string]any
-	return out, c.Do("GET", "/rest/api/2/user/search", url.Values{"query": {query}, "maxResults": {"1000"}}, nil, &out)
+	return out, c.Do("GET", "/rest/api/2/user/search", url.Values{"query": {query}}, nil, &out)
 }
 
 // AssignableUsers finds users that can be assigned in an issue (issueKey) or,
 // for a not yet created issue, in a project (key). One of them is required.
 func (c *Client) AssignableUsers(issueKey, project, query string) ([]map[string]any, error) {
-	q := url.Values{"query": {query}, "maxResults": {"1000"}}
+	q := url.Values{"query": {query}}
 	if issueKey != "" {
 		q.Set("issueKey", issueKey)
 	} else {

@@ -71,6 +71,7 @@ TEAM_ID=BY93586442 NOTARY_PROFILE=jira-notary scripts/package-macos.sh VERSION  
   - Search is `POST /rest/api/2/search/jql`, paged on `nextPageToken`, with no `total` (the old `/search` answers 410). `project list` uses `/project/search?expand=lead`. Createmeta is `/issue/createmeta/{project}/issuetypes[/{id}]`.
   - Jira auth is always Basic `email:token`; a scoped token only works through the gateway.
 - **Output is token-lean by default**: tab-separated tables (no padding), `key: value` lines, dates trimmed to `YYYY-MM-DD`.
+  - Keep the API's default page size (`maxResults`, `limit`) unless a smaller one makes sense; never raise it by default. A flag can raise it on request.
   - `--json` goes through `prune`: it drops the `noisyKeys`, nulls and empties, and trims user, status, issuetype, priority and issue objects by shape (`pruneIn`, `isUser`). User objects keep `accountId`. Output that the default leaves out gets one stderr hint naming the flag that shows it (`issue list`, `tempo accounts`). **Never add `id`, `key` or `description` to `noisyKeys`**: field ids, transition ids, issue keys and descriptions must survive.
   - `compactWiki` leaves the content of `{code}`/`{noformat}` blocks byte-for-byte. JSON is encoded without HTML escaping (`encodeJSON`).
   - `--raw` implies `--json` and skips `prune`, but it re-encodes what the client method returned, which is Jira's full body only for `me`, `serverinfo`, `issue create` and `issue view` without `--fields`.

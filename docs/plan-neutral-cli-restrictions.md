@@ -50,7 +50,7 @@ Default output stays token-lean. Neutral means nothing is *refused*. It doesn't 
    - The candidate lists in errors may include inactive users. Mark them as `(inactive)` in `userRef.String()` output only if `userRef` can carry that without touching other callers. Otherwise skip the marking.
    - Update the doc comment above `resolveUser`.
    - Not verified: whether Cloud `GET /user/search` and `/user/assignable/search` return inactive users at all. Cloud user objects do carry `active:false` (`testdata/cloud/project_search_lead.json`), and the current filter was added in the Cloud rewrite, so keep this decision. Report whether any fixture returns an inactive user from a search.
-4. **User search asks for 1000 results.**
+4. **User search asks for 1000 results.** *Reverted 2026-12-11: the CLI keeps Jira's default page sizes (only a smaller one is allowed), so user search sends no `maxResults`; an accountId always resolves.*
    - `SearchUsers` and `AssignableUsers` send `maxResults=1000` (the documented maximum for both endpoints; not verified live), not Jira's default of 50.
    - Don't add paging.
    - Update `listUsers` only if needed. It already caps the printed list at 10.
