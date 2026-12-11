@@ -34,6 +34,12 @@ jira attachment download --issue ACM-1234 --name '*.csv' --dir ./files
 jira attachment download 90001 90002
 ```
 
+Read an issue's comments (newest 20; `--body` would post one, which is a change):
+
+```
+jira issue comment ACM-1234
+```
+
 Show what changed on an issue (newest 20 entries, or filter by field and date):
 
 ```
@@ -139,6 +145,7 @@ Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh
 
 - `cmd/jira` has the commands and everything printed to the screen, one file per command group.
 - `internal/client` is the only code that makes HTTP requests. It keeps the Jira and Tempo credentials apart so neither token can reach the other service.
+- `internal/apispec` holds the embedded index of Atlassian's OpenAPI specs behind `api search` and `api describe`.
 - `internal/config` loads settings from the config file and environment variables, and stores tokens in the macOS keychain.
 - `macos` has the Jira Setup app, a single SwiftUI file.
 - `skill/jira-cli` is the source of the Claude skill.

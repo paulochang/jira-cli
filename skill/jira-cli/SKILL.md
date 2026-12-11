@@ -1,6 +1,6 @@
 ---
 name: jira-cli
-description: Use the `jira` CLI (on PATH: /usr/local/bin/jira from the macOS installer, or ~/go/bin/jira from go install) to query and manage issues on your company's Jira Cloud (example.atlassian.net) and its Tempo Cloud timesheets. Use when the user asks about their Jira issues, a ticket key like ACM-1234, JQL searches, transitions, projects, boards or sprints, or about Tempo: worklogs, timesheets, booking or logging time, required or remaining hours, the approval period, or accounts for an issue.
+description: Use the `jira` CLI (on PATH: /usr/local/bin/jira from the macOS installer, or ~/go/bin/jira from go install) to query and manage issues on your company's Jira Cloud (example.atlassian.net) and its Tempo Cloud timesheets. Use when the user asks about their Jira issues, a ticket key like ACM-1234, JQL searches, comments, changelog, attachments (list or download), transitions, projects, boards, sprints or fields, any other Jira REST endpoint, or about Tempo: worklogs, timesheets, booking or logging time, required or remaining hours, the approval period, or accounts for an issue.
 ---
 
 # jira CLI (Jira Cloud REST v2 + Tempo Cloud)
@@ -31,7 +31,7 @@ Scoped API tokens only work through Atlassian's gateway (`https://api.atlassian.
 | `jira issue changelog KEY [--field F]... [--limit N] [--since D]` | Field changes of an issue, one line per changed item: `2026-12-10 Ana Lima: status In Progress → In Review`. The newest 20 entries (`--limit N` for more, `0` = all), printed oldest to newest, with the `more: showing 20 of 57` line on stderr when cut off. `--field` keeps only changes of that field, by name or id (repeatable; filtered client-side, so the stderr count is omitted); `--since YYYY-MM-DD` keeps entries from that day on, in your Jira time zone. Values are cut to 80 characters (`--raw` has them whole). `--json` is `[{created, author, authorId, items:[{field, from, to, fromId, toId}]}]` (`from`/`to` the display strings, `fromId`/`toId` the ids such as account IDs); `--raw` is the entries as Jira sent them |
 | `jira issue comment KEY [--limit N]` | **Without `--body`** it only lists the comments: the newest 20 (`--limit N` for more, `0` = all), printed oldest to newest as `Name date: body` (wiki markup, styling stripped, mentions as `@name`), with the `more: showing 20 of 57` line on stderr when cut off. `--json` is an array of comments. With `--body` it posts (see Write commands) |
 | `jira issue transition KEY` | **Without `--to`** it only lists available transitions (ID, NAME, TO) |
-| `jira issue fields --project P [--type T] [--required]` | Createmeta: without `--type` lists creatable issue types; with it lists the fields (ID, name, required, type, every allowed value). Run before `issue create` on an unfamiliar project |
+| `jira issue fields --project P [--type T] [--required]` | Createmeta: without `--type` lists creatable issue types; with it lists the fields (FIELD, NAME, REQ, TYPE, ALLOWED values). Run before `issue create` on an unfamiliar project |
 | `jira project list [--lead] [--limit N]` | Default `--limit 50` (`0` = all; ~210 projects exist), with the `more:` line on stderr when cut off. `--json` is a bare array |
 | `jira board list [--name S] [--project KEY] [--limit N]` | Boards, default `--limit 50` (`0` = all); `--name` (substring) and `--project` filter on the server, so prefer them to `grep` |
 | `jira sprint list --board ID [--state active\|future\|closed] [--limit N]` | Sprints (scrum boards only), default `--limit 50` (`0` = all); without `--state` it lists every closed sprint too. Board and sprint commands need the Jira Software read scopes on a scoped token |
@@ -50,12 +50,12 @@ Users are shown as their displayName, and every flag that takes a user (`issue c
 
 Useful JQL: "my open work" is `assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC`. That includes HR/ADM items such as equipment and certifications; add `AND project = ACM` for engineering work. "Open" is ambiguous in Jira, so state which interpretation you used.
 
-## Two layers, attachments and the token budget
+## Two layers and the token budget
 
-- **Two layers.** Use a wrapped command when one exists (`issue`, `attachment`, `tempo`, ...). Otherwise go through the generic layer: `jira api search WORDS`, then `jira api describe METHOD PATH`, then `jira api get PATH`. Never pipe `--raw` through `jq` on a wrapped command to get what `api get` returns directly, and never read or print the token.
-- **Attachments.** List with `jira issue attachments KEY` (add `--name`/`--type`), then fetch with `jira attachment download --issue KEY` and the same filters, or by IDs. Add `--dry-run` to see the plan first. Never fetch the `content` URLs yourself.
-- **Reads vs writes.** `api get`, `api search`, `api describe`, `issue attachments` and `attachment download` are reads, safe to run freely. `api post`, `api put` and `api delete` are writes under "ask first": show the `--dry-run` first.
-- **Token budget.** Lists are capped by default. A `more:` line on stderr means there is more. Narrow first (`--fields`, `--field`, `--since`, `?fields=`), and raise `--limit` or `--max-bytes` only when narrowing is not enough.
+- **Two layers.** Use a wrapped command when one exists (`issue`, `attachment`, `tempo`, ...). Otherwise use the generic layer: `jira api search WORDS`, then `jira api describe METHOD PATH`, then `jira api get PATH`. Never pipe `--raw` through `jq` on a wrapped command to get what `api get` returns directly, and never read or print the token.
+- **Attachments.** List with `issue attachments KEY`, then `attachment download` (add `--dry-run` to see the plan first). Never fetch the `content` URLs yourself. `--name` and `--type` of `attachment download` need `--issue`.
+- **Reads vs writes.** `api get|search|describe`, `issue attachments` and `attachment download` (it only writes local files) are reads. `api post|put|delete` are writes under "ask first".
+- **Token budget.** Lists are capped by default; a `more:` line on stderr means there is more. Narrow first (`--fields`, `--field`, `--since`, `?fields=`), and raise `--limit` or `--max-bytes` only when narrowing is not enough.
 
 ## Write commands: ask first
 
