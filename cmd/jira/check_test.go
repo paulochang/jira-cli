@@ -15,7 +15,7 @@ import (
 
 // checkServer fakes the reads `check` makes on Jira. Every permission is
 // granted except those in denied; agile is "ok", "scope" (401 scope error) or
-// "error" (500).
+// "denied" (403) or "error" (500).
 func checkServer(denied map[string]bool, agile string) func(c call, w http.ResponseWriter) {
 	return func(c call, w http.ResponseWriter) {
 		switch c.Path {
@@ -39,6 +39,9 @@ func checkServer(denied map[string]bool, agile string) func(c call, w http.Respo
 			case "scope":
 				w.WriteHeader(401)
 				io.WriteString(w, `{"code":401,"message":"Unauthorized; scope does not match"}`)
+			case "denied":
+				w.WriteHeader(403)
+				io.WriteString(w, `{"message":"You do not have permission to see boards."}`)
 			case "error":
 				w.WriteHeader(500)
 			default:
@@ -71,13 +74,17 @@ func cloudTempoFake(t *testing.T, status int) *[]call {
 
 func TestCheckOutput(t *testing.T) {
 	tcalls := cloudTempoFake(t, 200)
-	out, calls, err := runCLI(t, checkServer(map[string]bool{"CREATE_ISSUES": true}, "ok"), "check", "--project", "ACM")
-	if err != nil {
-		t.Fatal(err)
+	out, errOut, calls, code := runAtt(t, checkServer(map[string]bool{"CREATE_ISSUES": true}, "ok"), "check", "--project", "ACM")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	// The notes are advice, not the report: they go to stderr, so a pipe gets clean lines.
+	if strings.Contains(out, "note:") || !strings.Contains(errOut, "note: permissions are the user's, not the token's scopes") || !strings.Contains(errOut, "note: Tempo also checks") {
+		t.Errorf("notes: stdout %q stderr %q", out, errOut)
 	}
 	for _, want := range []string{"site: http://127.0.0.1", "route: site http://127.0.0.1", "user: J Doe (acc-1)\n", "project: ACM\n",
 		"yes\tread issues, projects", "no\tcreate issues\tissue create\n", "yes\tcomment\tissue comment --body\n", "yes\tTempo: log work\ttempo log\n",
-		"board/sprint: yes\n", "tempo: ok\n", "note: permissions are the user's, not the token's scopes"} {
+		"board/sprint: yes\n", "tempo: ok"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}
@@ -111,26 +118,26 @@ func TestCheckAlwaysSendsThePermissionsParameter(t *testing.T) {
 }
 
 func TestCheckAgileScopeError(t *testing.T) {
-	out, _, err := runCLI(t, checkServer(nil, "scope"), "check")
-	if err != nil {
-		t.Fatal(err)
+	out, errOut, _, code := runAtt(t, checkServer(nil, "scope"), "check")
+	if code != 1 || !strings.Contains(errOut, "check found problems: board/sprint") {
+		t.Fatalf("exit %d, stderr %q: a failing agile row must exit 1", code, errOut)
 	}
 	// The user's permissions are fine; the token's scopes are what is missing.
 	if !strings.Contains(out, "board/sprint: no (token scope)\n") || !strings.Contains(out, "yes\tcomment") {
 		t.Errorf("stdout:\n%s", out)
 	}
-	out, _, _ = runCLI(t, checkServer(nil, "error"), "check")
-	if !strings.Contains(out, "board/sprint: no (jira: HTTP 500") {
+	out, _, _, code = runAtt(t, checkServer(nil, "error"), "check")
+	if code != 1 || !strings.Contains(out, "board/sprint: no (jira: HTTP 500") {
 		t.Errorf("stdout:\n%s", out)
 	}
 }
 
 func TestCheckTempoNotConfigured(t *testing.T) {
-	out, calls, err := runCLI(t, checkServer(nil, "ok"), "check")
-	if err != nil {
-		t.Fatal(err)
+	out, _, calls, code := runAtt(t, checkServer(nil, "ok"), "check")
+	if code != 0 { // a Tempo token that was never set is not a failure
+		t.Fatalf("exit %d", code)
 	}
-	if !strings.Contains(out, "tempo: not configured\n") || !strings.Contains(out, "no\tTempo: log work") ||
+	if !strings.Contains(out, "tempo: not configured") || !strings.Contains(out, "no\tTempo: log work") ||
 		!strings.Contains(out, "yes\tcomment") || !strings.Contains(out, "project: none given") {
 		t.Errorf("stdout:\n%s", out)
 	}
@@ -143,20 +150,20 @@ func TestCheckTempoNotConfigured(t *testing.T) {
 
 func TestCheckTempoRejectsTheToken(t *testing.T) {
 	cloudTempoFake(t, 401)
-	out, _, err := runCLI(t, checkServer(nil, "ok"), "check")
-	if err != nil {
-		t.Fatal(err)
+	out, _, _, code := runAtt(t, checkServer(nil, "ok"), "check")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
 	}
-	if !strings.Contains(out, "tempo: tempo: HTTP 401: unauthorized (check token/credentials): Token is invalid (token from TEMPO_TOKEN in the environment)\n") || !strings.Contains(out, "no\tTempo: log work") {
+	if !strings.Contains(out, "tempo: tempo: HTTP 401: unauthorized (check token/credentials): Token is invalid (token from TEMPO_TOKEN in the environment)") || !strings.Contains(out, "no\tTempo: log work") {
 		t.Errorf("stdout:\n%s", out)
 	}
 }
 
 func TestCheckJSONShape(t *testing.T) {
 	cloudTempoFake(t, 200)
-	out, _, err := runCLI(t, checkServer(map[string]bool{"ASSIGN_ISSUES": true}, "scope"), "check", "--json")
-	if err != nil {
-		t.Fatal(err)
+	out, _, _, code := runAtt(t, checkServer(map[string]bool{"ASSIGN_ISSUES": true}, "scope"), "check", "--json")
+	if code != 1 { // the agile row fails, but the JSON is still printed in full
+		t.Fatalf("exit %d, want 1", code)
 	}
 	// macos/JiraSetup.swift decodes these fields; keep them stable.
 	for _, want := range []string{`{"name":"assign","commands":"issue assign","allowed":false}`, `{"name":"comment","commands":"issue comment --body","allowed":true}`, `"user":"J Doe"`, `"displayName":"J Doe"`,
@@ -174,8 +181,8 @@ func TestCheckJSONShape(t *testing.T) {
 		t.Errorf("decode: %v %+v", err, v)
 	}
 	seedTempoURL, seedTempoToken = "", ""
-	out, _, _ = runCLI(t, checkServer(nil, "ok"), "check", "--json")
-	if !strings.Contains(out, `"tempo":{"configured":false,"ok":false,"error":"no Tempo token configured`) || !strings.Contains(out, `"agile":{"allowed":true}`) {
+	out, _, _, code = runAtt(t, checkServer(nil, "ok"), "check", "--json")
+	if code != 0 || !strings.Contains(out, `"tempo":{"configured":false,"ok":false,"error":"no Tempo token configured`) || !strings.Contains(out, `"agile":{"allowed":true}`) {
 		t.Errorf("no tempo token: %s", out)
 	}
 }
@@ -300,5 +307,47 @@ func TestCheckOmitsUnconfiguredTempoCredentials(t *testing.T) {
 	out, _, _ = runCLI(t, checkServer(nil, "ok"), "check")
 	if strings.Contains(out, "tempo token:") {
 		t.Errorf("stdout:\n%s", out)
+	}
+}
+
+func TestCheckExitCode(t *testing.T) {
+	// Tempo configured but rejected: the whole report is printed, then exit 1.
+	cloudTempoFake(t, 401)
+	out, errOut, _, code := runAtt(t, checkServer(nil, "ok"), "check", "--json")
+	if code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	var v struct {
+		Tempo struct{ Configured, OK bool }
+		Caps  []map[string]any `json:"capabilities"`
+		User  string
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.User != "J Doe" || len(v.Caps) == 0 || !v.Tempo.Configured || v.Tempo.OK {
+		t.Errorf("stdout is not the full report: %v %+v\n%s", err, v, out)
+	}
+	if !strings.Contains(errOut, "check found problems: tempo") {
+		t.Errorf("stderr = %q", errOut)
+	}
+	// Everything configured works: exit 0 and nothing on stderr.
+	cloudTempoFake(t, 200)
+	if _, errOut, _, code = runAtt(t, checkServer(nil, "ok"), "check", "--json"); code != 0 || errOut != "" {
+		t.Errorf("all ok: exit %d, stderr %q", code, errOut)
+	}
+}
+
+func TestCheckAgileExitRule(t *testing.T) {
+	for _, tc := range []struct {
+		agile string
+		code  int
+		want  string
+	}{
+		{"denied", 0, "board/sprint: no ("}, // the user has no board access: a "no", like the permission rows
+		{"scope", 1, "board/sprint: no (token scope)"},
+		{"error", 1, "board/sprint: no (jira: HTTP 500"},
+	} {
+		out, errOut, _, code := runAtt(t, checkServer(nil, tc.agile), "check")
+		if code != tc.code || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: exit %d (stderr %q), stdout:\n%s", tc.agile, code, errOut, out)
+		}
 	}
 }

@@ -104,7 +104,7 @@ func TestIssueTransitionAmbiguousNameListsIDs(t *testing.T) {
 		map[string]any{"id": "31", "name": "Done", "to": map[string]any{"name": "Closed"}},
 		map[string]any{"id": "41", "name": "Done", "to": map[string]any{"name": "Resolved"}},
 	}})
-	_, calls, err := runCLI(t, h, "issue", "transition", "ACM-1", "--to", "done")
+	_, calls, err := runCLI(t, h, "issue", "transition", "ACM-1", "--to", "done", "--apply")
 	if err == nil || !strings.Contains(err.Error(), "31") || !strings.Contains(err.Error(), "41") || len(calls) != 1 {
 		t.Fatalf("err %v calls %d", err, len(calls))
 	}
@@ -116,7 +116,7 @@ func TestIssueTransitionAmbiguousNameListsIDs(t *testing.T) {
 }
 
 func TestIssueAttachRejectsDirectory(t *testing.T) {
-	_, calls, err := runCLI(t, nil, "issue", "attach", "ACM-1", os.TempDir())
+	_, calls, err := runCLI(t, nil, "issue", "attach", "ACM-1", os.TempDir(), "--apply")
 	if err == nil || len(calls) != 0 {
 		t.Fatalf("err %v calls %d", err, len(calls))
 	}

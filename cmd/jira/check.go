@@ -41,6 +41,7 @@ type agileStatus struct {
 	Allowed bool   `json:"allowed"`
 	Reason  string `json:"reason,omitempty"` // "token scope" when the token lacks the Jira Software scopes
 	Error   string `json:"error,omitempty"`
+	denied  bool   // the user has no board access (HTTP 403): "no", not a failure
 }
 
 func (a agileStatus) text() string {
@@ -143,8 +144,11 @@ func cmdCheck(args []string) error {
 	if _, _, err := cl.Boards("", "", 1); err != nil {
 		agile = agileStatus{Error: err.Error()}
 		var ce *client.Error
-		if errors.As(err, &ce) && ce.Status == 401 && strings.Contains(ce.Error(), "scope") {
+		switch {
+		case errors.As(err, &ce) && ce.Status == 401 && strings.Contains(ce.Error(), "scope"):
 			agile = agileStatus{Reason: "token scope"}
+		case errors.As(err, &ce) && ce.Status == 403:
+			agile.denied = true // a clean permission denial, like a "no" permission row
 		}
 	}
 	tempo := tempoStatus{Configured: cl.HasTempoToken(), OK: true}
@@ -154,6 +158,19 @@ func cmdCheck(args []string) error {
 	}
 	for i, cp := range caps {
 		caps[i].Allowed = (cp.perm == "" || have[cp.perm]) && (!cp.tempo || tempoErr == nil)
+	}
+	// A configured item that fails is a failure of the check (exit 1), after
+	// the full report below; a Tempo token that was never set is not.
+	var problems []string
+	if !agile.Allowed && !agile.denied {
+		problems = append(problems, "board/sprint")
+	}
+	if tempo.Configured && !tempo.OK {
+		problems = append(problems, "tempo")
+	}
+	var failed error
+	if len(problems) > 0 {
+		failed = fmt.Errorf("check found problems: %s", strings.Join(problems, ", "))
 	}
 	route := "site"
 	if cl.Gateway() {
@@ -175,7 +192,7 @@ func cmdCheck(args []string) error {
 			return err
 		}
 		fmt.Println(s)
-		return nil
+		return failed
 	}
 	fmt.Printf("site: %s\nroute: %s %s\nuser: %s (%s)\n", cfg.URL, route, cl.JiraBase(), who, str(me, "accountId"))
 	if l := jiraLoginLine(cfg); l != "" {
@@ -198,9 +215,9 @@ func cmdCheck(args []string) error {
 	}
 	fmt.Println("board/sprint: " + agile.text())
 	fmt.Println("tempo: " + tempo.text())
-	fmt.Println("note: permissions are the user's, not the token's scopes; a scoped token can still fail with \"scope does not match\"")
-	fmt.Println("note: Tempo also checks the period and account when you log time")
-	return nil
+	fmt.Fprintln(stderr, "note: permissions are the user's, not the token's scopes; a scoped token can still fail with \"scope does not match\"")
+	fmt.Fprintln(stderr, "note: Tempo also checks the period and account when you log time")
+	return failed
 }
 
 // credentialsJSON is the "credentials" key of check --json: where the email

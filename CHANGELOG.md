@@ -1,7 +1,13 @@
 # Changelog
 
-## 0.4.2 (unreleased)
+## 0.5.0 (unreleased)
 
+- Breaking: `issue create`, `issue comment --body`, `issue transition --to`, `issue assign` and `issue attach` are now dry runs and need `--apply` to write, like the Tempo writes. A dry run does the reads and checks, prints `would ...` (or `"dryRun":true` with `--json`) and says `dry run: add --apply to write` on stderr.
+- Breaking: a flag value that starts with `-` needs the `=` form, e.g. `--assignee=-1` or `--body=-x`; `--body --json` and `--assignee -1` are usage errors (exit 2, nothing sent). A lone `-` (stdin or stdout) is still a value.
+- Breaking: `login --token` and `--tempo-token` are gone, so a token never shows in the process list. Use `--token-stdin` or `--tempo-token-stdin`, or the prompt.
+- `jira check` prints its full report, then exits 1 when something configured fails (the board/sprint row with a scope or server error, a Tempo token that is set but rejected; a plain 403 "no board access" is only a "no"). Its two `note:` lines now go to stderr. Jira Setup still reads the report on exit 1.
+- `issue assign --user ""` is an error that points at `--unassign`; `issue create` rejects an explicit empty `--assignee`, `--description` or `--label` instead of ignoring it.
+- Skill: the write rules describe the dry-run flow and `check`'s exit code.
 - `jira <command> -h` now starts with the command's usage line (positionals included), lists one line per flag with `--long` names and no doubled `(default N)`, and says what the command prints: the table `Columns:`, the `JSON fields:` and the `more:` hint of capped lists.
 - A stray positional is reported as `unexpected argument X` (not `--jql is required`), and an unknown subcommand lists the valid ones.
 - Usage errors point at the command's own help (`run 'jira issue list -h' for usage`); the root usage shows the defaults of `--limit` and `--max-bytes`.

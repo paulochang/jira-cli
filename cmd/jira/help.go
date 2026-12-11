@@ -71,7 +71,7 @@ var placeholders = map[string]string{
 	"issue": "KEY", "user": "USER", "from": "D", "to": "D", "date": "D", "since": "D", "hours": "H",
 	"comment": "C", "account": "A", "start": "HH:MM", "billable": "H", "plan": "FILE|-", "body": "B",
 	"board name": "S", "search": "S", "board": "ID", "state": "STATE", "email": "E", "url": "SITE",
-	"token": "T", "tempo-token": "T", "ca-file": "FILE", "issue transition to": "NAME_OR_ID",
+	"ca-file": "FILE", "issue transition to": "NAME_OR_ID",
 	"api search method": "M",
 }
 
@@ -146,7 +146,8 @@ var helpNotes = map[string][]string{
 		"Capped: prints \"more: ...\" on stderr",
 	},
 	"issue view":   {"JSON: the issue, pruned, plus commentCount and attachmentCount in the default view"},
-	"issue create": {"JSON: Jira's create response (id, key, self), pruned"},
+	"check":        {"Exit 1 after the full report when a configured item fails (board/sprint error or scope, Tempo rejected); a denied permission is only a \"no\""},
+	"issue create": {"JSON: Jira's create response (id, key, self), pruned; without --apply: dryRun, project, type, summary and the resolved values"},
 	"issue fields": {
 		"Columns: ID NAME (without --type); FIELD NAME REQ TYPE ALLOWED (with --type)",
 		"JSON: Jira's createmeta, pruned",
@@ -154,14 +155,14 @@ var helpNotes = map[string][]string{
 	"issue comment": {
 		"Listing prints one block per comment, oldest first; JSON: Jira's comments, pruned",
 		"Capped: prints \"more: ...\" on stderr",
-		"With --body, JSON fields: key, commented",
+		"With --body, JSON fields: key, commented (without --apply: key, comment, chars, dryRun)",
 	},
 	"issue transition": {
 		"Columns: ID NAME TO (without --to); JSON of a list: Jira's transitions, pruned",
-		"With --to, JSON fields: key, transition",
+		"With --to, JSON fields: key, transition (without --apply: key, transition, id, to, dryRun)",
 	},
-	"issue assign": {"JSON fields: key, assignee"},
-	"issue attach": {"JSON fields: key, attached"},
+	"issue assign": {"JSON fields: key, assignee (plus dryRun without --apply)"},
+	"issue attach": {"JSON fields: key, attached (without --apply: key, file, bytes, dryRun)"},
 	"issue attachments": {
 		"Columns: ID FILENAME MIME SIZE CREATED AUTHOR",
 		"JSON: Jira's attachment objects without content and thumbnail, pruned",

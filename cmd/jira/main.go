@@ -18,7 +18,7 @@ const usage = `jira - Jira Cloud and Tempo Cloud CLI
 Usage: jira <command> [flags]
 
 Commands:
-  login [--url SITE] [--email E] [--token T | --token-stdin] [--tempo-token T | --tempo-token-stdin]   verify and save the Jira login and/or the Tempo token (one -stdin flag per run; macOS: tokens in the keychain)
+  login [--url SITE] [--email E] [--token-stdin | --tempo-token-stdin]   verify and save the Jira login and/or the Tempo token (one -stdin flag per run; macOS: tokens in the keychain)
   check [--project KEY] [--url SITE] [--email E] [--token-stdin | --tempo-token-stdin]   verify the credentials, show the route and list what they allow
   me                            show the current user
   serverinfo                    show server information
@@ -26,11 +26,11 @@ Commands:
   issue list --jql Q [--limit N (default 50, 0 = all)] [--fields a,b,c]
   issue view KEY [--fields a,b,c]
   issue fields --project P [--type T] [--required]   (createmeta: types, or fields of a type)
-  issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]...
-  issue comment KEY [--body B] [--limit N (default 20, 0 = all)]   (lists comments without --body)
-  issue transition KEY [--to NAME_OR_ID]   (lists transitions without --to)
-  issue assign KEY --user USER | --unassign
-  issue attach KEY FILE
+  issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]... [--apply]   (dry run unless --apply)
+  issue comment KEY [--body B [--apply]] [--limit N (default 20, 0 = all)]   (lists comments without --body; with --body a dry run unless --apply)
+  issue transition KEY [--to NAME_OR_ID [--apply]]   (lists transitions without --to; with --to a dry run unless --apply)
+  issue assign KEY --user USER | --unassign [--apply]   (dry run unless --apply)
+  issue attach KEY FILE [--apply]   (dry run unless --apply)
   issue attachments KEY [--name GLOB]... [--type T]... [--limit N (default 20, 0 = all)]   (files attached to an issue, newest first; the same filters as attachment download)
   attachment download ID... [--dir DIR | -o|--output FILE|DIR|-] [--force] [--dry-run] [--follow-redirects]   (-o: one ID only; - writes to stdout; --dry-run prints the plan and downloads nothing)
   attachment download --issue KEY [--name GLOB]... [--type T]... [--dir DIR] [--force] [--dry-run] [--follow-redirects]   (every attachment of the issue, or the filtered ones; plans and checks everything before any download)
@@ -123,7 +123,11 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	currentCmd = fs.Name()
 	for {
-		if err := fs.Parse(args); err != nil {
+		err := dashValue(fs, args)
+		if err == nil {
+			err = fs.Parse(args)
+		}
+		if err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				fs.SetOutput(os.Stdout) // requested help goes to stdout (read at call time, so tests can capture it)
 				fs.Usage()
@@ -152,6 +156,40 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 
 // terminated reports whether consumed (the arguments fs.Parse used up) ended
 // at a "--" terminator, as opposed to "--" being a flag's value ("--body --").
+// dashValue rejects a non-bool flag whose value is a separate argument
+// starting with "-" (--body --json, --assignee -1): such a value is almost
+// always a forgotten value, so it must be written --flag=VALUE. A lone "-"
+// (stdin or stdout) is a fine value, and a value that is a help flag asks for
+// help. It scans the flags up to the first positional or "--", like Parse.
+func dashValue(fs *flag.FlagSet, args []string) error {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if len(a) < 2 || a[0] != '-' || a == "--" {
+			return nil
+		}
+		name, _, hasValue := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		f := fs.Lookup(name)
+		if hasValue || f == nil {
+			continue
+		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			continue
+		}
+		if i+1 == len(args) {
+			return nil // Parse reports the missing value
+		}
+		i++
+		switch n := args[i]; {
+		case n == "-h" || n == "-help" || n == "--help":
+			return flag.ErrHelp
+		case len(n) > 1 && n[0] == '-':
+			dashes := a[:len(a)-len(strings.TrimLeft(a, "-"))]
+			return usageError(fmt.Sprintf("%s%s needs a value; to pass one that starts with -, write %s%s=VALUE", dashes, name, dashes, name))
+		}
+	}
+	return nil
+}
+
 func terminated(fs *flag.FlagSet, consumed []string) bool {
 	for i := 0; i < len(consumed); i++ {
 		a := consumed[i]
@@ -391,6 +429,31 @@ type multi []string
 
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(s string) error { *m = append(*m, s); return nil }
+
+// applyFlag adds --apply to a write command: without it the command does its
+// reads and checks, prints what it would do and sends no write.
+func applyFlag(fs *flag.FlagSet, apply *bool) {
+	fs.BoolVar(apply, "apply", false, "send the write (default: dry run, nothing is sent)")
+}
+
+// dryRun reports what a write would do instead of doing it: the compact JSON
+// object (v plus "dryRun":true) or the text lines, then a hint on stderr.
+func dryRun(c *common, v map[string]any, lines ...string) error {
+	if c.json {
+		v["dryRun"] = true
+		s, err := encodeJSON(v)
+		if err != nil {
+			return err
+		}
+		fmt.Println(s)
+	} else {
+		for _, l := range lines {
+			fmt.Println(l)
+		}
+	}
+	fmt.Fprintln(stderr, "dry run: add --apply to write")
+	return nil
+}
 
 // done reports success for commands that don't print Jira's response.
 func done(c *common, v any, msg string) error {

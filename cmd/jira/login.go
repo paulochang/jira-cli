@@ -20,28 +20,22 @@ func cmdLogin(args []string) error {
 	fs, c := newFlags("login")
 	url := fs.String("url", "", "Jira site URL, e.g. https://yourcompany.atlassian.net")
 	email := fs.String("email", "", "Atlassian account email")
-	token := fs.String("token", "", "Jira API token")
 	tokenStdin := fs.Bool("token-stdin", false, "read the Jira API token from stdin (keeps it out of argv)")
-	tempoToken := fs.String("tempo-token", "", "Tempo API token")
 	tempoStdin := fs.Bool("tempo-token-stdin", false, "read the Tempo API token from stdin")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
+	token, tempoToken := new(string), new(string) // filled from stdin only: a token on the command line would show in argv
 	if len(pos) > 0 {
 		return usageError("login takes no arguments, got " + strings.Join(pos, " "))
 	}
 	*url, *email = strings.TrimSpace(*url), strings.TrimSpace(*email)
-	*token, *tempoToken = strings.TrimSpace(*token), strings.TrimSpace(*tempoToken)
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	switch {
 	case *tokenStdin && *tempoStdin:
 		return usageError("login: --token-stdin and --tempo-token-stdin both read stdin; use one per run")
-	case *tokenStdin && set["token"]:
-		return usageError("login: --token-stdin cannot be combined with --token")
-	case *tempoStdin && set["tempo-token"]:
-		return usageError("login: --tempo-token-stdin cannot be combined with --tempo-token")
 	}
 	stdinUsed := *tokenStdin || *tempoStdin
 	if *tokenStdin {
@@ -54,8 +48,8 @@ func cmdLogin(args []string) error {
 			return err
 		}
 	}
-	if (set["token"] && *token == "") || (set["tempo-token"] && *tempoToken == "") || (set["email"] && *email == "") || (set["url"] && *url == "") {
-		return usageError("login: an empty value was given for --url, --email or a token")
+	if (set["email"] && *email == "") || (set["url"] && *url == "") {
+		return usageError("login: an empty value was given for --url or --email")
 	}
 	cfg, err := config.LoadFile()
 	if err != nil {
@@ -139,7 +133,7 @@ func cmdLogin(args []string) error {
 		cfg.TokenInKeychain = false
 	}
 	if cfg.Token == "" && !cfg.TokenInKeychain && jiraTouched {
-		if cfg.Token, err = ask("Jira API token", "--token", true); err != nil {
+		if cfg.Token, err = ask("Jira API token", "--token-stdin", true); err != nil {
 			return err
 		}
 	}
