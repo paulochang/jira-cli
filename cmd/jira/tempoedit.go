@@ -165,7 +165,7 @@ func tempoEdit(args []string) error {
 		}
 	}
 	if newSec > before.Seconds {
-		if err := checkRaise(cl, before, after, force); err != nil {
+		if err := checkRaise(cl, before, after); err != nil {
 			return err
 		}
 	}
@@ -206,16 +206,17 @@ func printEdit(c *common, id int, before, after client.Worklog, finish func(map[
 	return nil
 }
 
-// checkRaise runs the day-cap guard for an edit that raises the hours: the
-// edited entry is the only planned entry, and the worklog itself is not
-// counted among the existing ones.
-func checkRaise(cl *client.Client, before, after client.Worklog, force bool) error {
+// checkRaise runs the duplicate check and the warnings (such as going over
+// the day's required hours) for an edit that raises the hours: the edited
+// entry is the only planned entry, and the worklog itself is not counted
+// among the existing ones.
+func checkRaise(cl *client.Client, before, after client.Worklog) error {
 	date := before.StartDate
 	sched, err := cl.Schedule(before.Author, addDays(date, -7), addDays(date, 7))
 	if err != nil {
 		return err
 	}
-	cap, err := cutDay(sched, date, force)
+	required, dayType, err := requiredOn(sched, date)
 	if err != nil {
 		return err
 	}
@@ -233,7 +234,7 @@ func checkRaise(cl *client.Client, before, after client.Worklog, force bool) err
 		}
 	}
 	e := planEntry{issueID: after.IssueID, Date: date, Issue: after.Issue.Key, Hours: hours{Seconds: after.Seconds}, Comment: after.Comment, Account: after.Account}
-	res, err := planDay(dayInput{Date: date, Cap: cap, Existing: others}, []planEntry{e})
+	res, err := planDay(dayInput{Date: date, Required: required, DayType: dayType, Existing: others}, []planEntry{e})
 	if err != nil {
 		return err
 	}

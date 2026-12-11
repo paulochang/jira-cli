@@ -204,21 +204,20 @@ func TestTempoLogRoundTrip(t *testing.T) {
 	}
 }
 
-func TestTempoLogOverCapWritesNothing(t *testing.T) {
+func TestTempoLogOverRequiredWarns(t *testing.T) {
 	f := newLogCloud(t)
 	f.writes = true
 	errb := captureStderr(t)
 	plan := `[{"date":"2026-10-20","issue":"ACM-1","hours":9,"comment":"a"},
 	          {"date":"2026-10-21","issue":"ACM-1","hours":2,"comment":"b"}]`
-	out, err := f.run("tempo", "log", "--plan", writePlan(t, plan), "--apply")
-	if err == nil || exitCode(err, &bytes.Buffer{}) != 1 {
-		t.Fatalf("err %v", err)
+	if _, err := f.run("tempo", "log", "--plan", writePlan(t, plan), "--apply"); err != nil {
+		t.Fatal(err)
 	}
-	if len(f.creating()) != 0 {
-		t.Error("something was written")
+	if len(f.creating()) != 2 {
+		t.Errorf("creates %d, want 2", len(f.creating()))
 	}
-	if !strings.Contains(errb.String(), "error: 2026-10-20: 0h logged plus 9h new exceeds the 8h day cap") || !strings.Contains(out, "2026-10-21") {
-		t.Errorf("stderr %q stdout %q", errb.String(), out)
+	if !strings.Contains(errb.String(), "2026-10-20: 0h logged plus 9h new is over the 8h required") {
+		t.Errorf("stderr %q", errb.String())
 	}
 }
 
@@ -415,14 +414,22 @@ func TestTempoLogNonWorkingDayAndHoliday(t *testing.T) {
 		f := newLogCloud(t)
 		f.schedule = append(f.schedule, fakeDay("2026-10-28", typ, 0, "X"))
 		f.writes = true
+		errb := captureStderr(t)
 		args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-28", "--hours", "1", "--comment", "c", "--apply"}
-		_, err := f.run(args...)
-		if err == nil || len(f.creating()) != 0 {
+		if _, err := f.run(args...); err != nil || len(f.creating()) != 1 {
 			t.Errorf("%s: err %v creates %d", typ, err, len(f.creating()))
 		}
-		// --force borrows the nearest working day's hours (the 27th: 8h)
-		if _, err = f.run(append(args, "--force")...); err != nil || len(f.creating()) != 1 {
-			t.Errorf("%s --force: err %v creates %d", typ, err, len(f.creating()))
+		if !strings.Contains(errb.String(), "2026-10-28: non-working day (") || !strings.Contains(errb.String(), "), no hours are required") {
+			t.Errorf("%s: stderr %q", typ, errb.String())
+		}
+		// fill has no required hours to take: an error, and nothing is written
+		_, err := f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-28", "--hours", "fill", "--comment", "d", "--apply")
+		if err == nil || !strings.Contains(errb.String(), "no required hours") {
+			t.Errorf("%s fill: err %v stderr %q", typ, err, errb.String())
+		}
+		// the fake's request log is reset on every run, so this counts the fill run only
+		if len(f.creating()) != 0 {
+			t.Errorf("%s fill: creates %d, want 0", typ, len(f.creating()))
 		}
 	}
 }

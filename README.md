@@ -54,7 +54,7 @@ jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code revi
 jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code review" --apply
 ```
 
-Check the first output before you run the second. The tool also refuses to book more than a day's required hours, skips entries that are already logged, and asks for `--force` before touching a non-working day, and before writing into a period that is no longer open (the dry run only warns about that).
+Check the first output before you run the second. The tool warns, and doesn't refuse, when a day goes over its required hours or falls on a non-working day. It still skips entries that are already logged and asks for `--force` before writing into a period that is no longer open (the dry run only warns about that).
 
 None of the Jira or Tempo write commands has been run against the live site yet. The tests use fake servers, so the first real write may fail in ways the tests did not catch. Run the dry run first and tell the maintainer if something looks wrong.
 

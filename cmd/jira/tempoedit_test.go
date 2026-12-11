@@ -149,25 +149,35 @@ func TestTempoEditApplyJSON(t *testing.T) {
 	}
 }
 
-func TestTempoEditRaiseOverCap(t *testing.T) {
+func TestTempoEditRaiseOverRequiredWarns(t *testing.T) {
 	f := newEditCloud(t)
 	f.allow = true
+	errb := captureStderr(t)
 	// day has 2h (this) + 4h (other) = 6h of 8h: 4h would be 8h, 4.5h is over
 	if _, err := f.run("tempo", "edit", "11", "--hours", "4", "--apply"); err != nil || len(f.puts) != 1 {
 		t.Fatalf("4h: %v %v", err, f.puts)
 	}
+	if strings.Contains(errb.String(), "over the") {
+		t.Errorf("4h warned: %q", errb.String())
+	}
 	f = newEditCloud(t)
 	f.allow = true
-	_, err := f.run("tempo", "edit", "11", "--hours", "4.5", "--apply")
-	if err == nil || !strings.Contains(err.Error(), "cap") {
-		t.Fatalf("err %v", err)
+	errb = captureStderr(t)
+	if _, err := f.run("tempo", "edit", "11", "--hours", "4.5", "--apply"); err != nil || len(f.puts) != 1 {
+		t.Fatalf("4.5h: %v %v", err, f.puts)
 	}
-	if len(f.puts) != 0 {
-		t.Error("PUT sent")
+	if !strings.Contains(errb.String(), "over the 8h required") {
+		t.Errorf("stderr %q", errb.String())
 	}
-	// the dry run fails the same way
-	if _, err = f.run("tempo", "edit", "11", "--hours", "4.5"); err == nil {
-		t.Error("dry run passed")
+	// the dry run succeeds too, sends no PUT and warns
+	f = newEditCloud(t)
+	f.allow = true
+	errb = captureStderr(t)
+	if _, err := f.run("tempo", "edit", "11", "--hours", "4.5"); err != nil || len(f.puts) != 0 {
+		t.Fatalf("dry run: %v %v", err, f.puts)
+	}
+	if !strings.Contains(errb.String(), "over the 8h required") {
+		t.Errorf("dry run stderr %q", errb.String())
 	}
 }
 

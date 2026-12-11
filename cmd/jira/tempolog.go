@@ -33,7 +33,7 @@ func tempoLog(args []string) error {
 	fs.StringVar(&start, "start", "", "start time HH:MM (default 09:00)")
 	fs.StringVar(&billArg, "billable", "", "billable hours; 0 is non-billable (default: not sent, and Tempo sets it to the hours)")
 	fs.StringVar(&planFile, "plan", "", "plan file (JSON), or - for stdin")
-	fs.BoolVar(&force, "force", false, "allow non-working days and, when applying, approved/submitted periods")
+	fs.BoolVar(&force, "force", false, "when applying, allow approved/submitted periods")
 	fs.BoolVar(&apply, "apply", false, "write the worklogs (default: dry run)")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -276,7 +276,7 @@ func buildLogPlan(cl *client.Client, entries []planEntry, force, apply bool) (*l
 	}
 
 	res, err := planAll(entries, planCtx{Schedule: sched, Existing: existing, Today: today.Format("2006-01-02"),
-		LastBooked: lastBooked, Allowed: allowed, Force: force})
+		LastBooked: lastBooked, Allowed: allowed})
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +366,7 @@ type dayOut struct {
 func (p *logPlan) dayOuts() []dayOut {
 	out := []dayOut{}
 	for _, d := range p.res.Days {
-		o := dayOut{Date: d.Date, Logged: hoursOf(d.Logged), New: hoursOf(d.New), Required: hoursOf(d.Cap), Accounts: []acctOut{}}
+		o := dayOut{Date: d.Date, Logged: hoursOf(d.Logged), New: hoursOf(d.New), Required: hoursOf(d.Required), Accounts: []acctOut{}}
 		seen := map[acctOut]bool{}
 		for _, e := range d.Resolved {
 			a := acctOut{e.Issue, e.Account, e.src}
@@ -409,7 +409,7 @@ func (p *logPlan) printDryRun(c *common) error {
 		return nil
 	}
 	for _, d := range p.res.Days {
-		fmt.Printf("%s %s→%s (+%s) / %s\n", d.Date, hoursText(d.Logged), hoursText(d.Logged+d.New), hoursText(d.New), hoursText(d.Cap))
+		fmt.Printf("%s %s→%s (+%s) / %s\n", d.Date, hoursText(d.Logged), hoursText(d.Logged+d.New), hoursText(d.New), hoursText(d.Required))
 		for _, e := range d.Resolved {
 			fmt.Printf("  %s\t%s\t%s(%s)\t%s\n", e.Issue, hoursText(e.Hours.Seconds), e.Account, e.src, commentCell(e.Comment))
 		}
