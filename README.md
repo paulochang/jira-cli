@@ -68,7 +68,7 @@ jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
 
 ## Safety
 
-Reading is always safe. Commands that change something are `issue create`, `issue comment`, `issue transition --to`, `issue assign`, `issue attach`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
+Reading is always safe. Commands that change something are `issue create`, `issue comment --body`, `issue transition --to`, `issue assign`, `issue attach`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
 
 The Tempo write commands are dry runs by default. A dry run is a rehearsal: the tool reads what it needs, shows what it would book, and sends nothing. Nothing is written until you add `--apply`:
 

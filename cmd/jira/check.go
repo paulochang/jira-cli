@@ -25,7 +25,7 @@ func capabilities() []capability {
 	return []capability{
 		{Name: "read issues, projects", Commands: "issue list/view/fields, project list", perm: "BROWSE_PROJECTS"},
 		{Name: "create issues", Commands: "issue create", perm: "CREATE_ISSUES"},
-		{Name: "comment", Commands: "issue comment", perm: "ADD_COMMENTS"},
+		{Name: "comment", Commands: "issue comment --body", perm: "ADD_COMMENTS"},
 		{Name: "transition", Commands: "issue transition --to", perm: "TRANSITION_ISSUES"},
 		{Name: "assign", Commands: "issue assign", perm: "ASSIGN_ISSUES"},
 		{Name: "attach files", Commands: "issue attach", perm: "CREATE_ATTACHMENTS"},

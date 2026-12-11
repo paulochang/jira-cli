@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -415,25 +416,82 @@ func issueFields(args []string) error {
 
 func issueComment(args []string) error {
 	fs, c := newFlags("issue comment")
-	body := fs.String("body", "", "comment text (wiki markup)")
+	body := fs.String("body", "", "post this comment (wiki markup); without --body the command only lists comments")
+	limit := fs.Int("limit", 20, "newest comments to list (0 = all)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	if err := needArgs(pos, 1, "issue comment KEY --body B"); err != nil {
+	posting, limitSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		posting = posting || f.Name == "body"
+		limitSet = limitSet || f.Name == "limit"
+	})
+	if err := needArgs(pos, 1, "issue comment KEY [--body B] [--limit N]"); err != nil {
 		return err
 	}
-	if *body == "" {
-		return usageError("issue comment: --body is required")
+	if posting {
+		if *body == "" {
+			return usageError("issue comment: --body must not be empty")
+		}
+		if limitSet {
+			return usageError("issue comment: --limit only applies when listing (no --body)")
+		}
+		cl, err := c.client()
+		if err != nil {
+			return err
+		}
+		if err := cl.AddComment(pos[0], *body); err != nil {
+			return err
+		}
+		return done(c, map[string]any{"key": pos[0], "commented": true}, "commented on "+pos[0])
+	}
+	if *limit < 0 {
+		return usageError("issue comment: --limit must be >= 0")
 	}
 	cl, err := c.client()
 	if err != nil {
 		return err
 	}
-	if err := cl.AddComment(pos[0], *body); err != nil {
+	// Newest first, so --limit keeps the newest; printed oldest to newest.
+	q := url.Values{"orderBy": {"-created"}}
+	res, err := cl.PagesRaw("/rest/api/2/issue/"+url.PathEscape(pos[0])+"/comment", q, *limit)
+	if err != nil {
 		return err
 	}
-	return done(c, map[string]any{"key": pos[0], "commented": true}, "commented on "+pos[0])
+	var list []any
+	if res.Paged {
+		list, _ = res.Body.(map[string]any)[res.Key].([]any)
+	}
+	for i, j := 0, len(list)-1; i < j; i, j = i+1, j-1 {
+		list[i], list[j] = list[j], list[i]
+	}
+	if list == nil {
+		list = []any{}
+	}
+	if !c.raw {
+		expandMentions(cl, list)
+	}
+	if c.json {
+		if err := c.printJSON(list); err != nil {
+			return err
+		}
+	} else {
+		for _, e := range entries(list) {
+			for i, l := range strings.Split(e, "\n") {
+				switch {
+				case i == 0:
+					fmt.Println(l)
+				case l == "":
+					fmt.Println()
+				default:
+					fmt.Printf("  %s\n", l)
+				}
+			}
+		}
+	}
+	printMore(moreHint(len(list), res.Total, res.More))
+	return nil
 }
 
 func issueTransition(args []string) error {
@@ -446,11 +504,16 @@ func issueTransition(args []string) error {
 	if err := needArgs(pos, 1, "issue transition KEY [--to NAME_OR_ID]"); err != nil {
 		return err
 	}
+	toSet := false
+	fs.Visit(func(f *flag.Flag) { toSet = toSet || f.Name == "to" })
+	if toSet && *to == "" {
+		return usageError("issue transition: --to must not be empty")
+	}
 	cl, err := c.client()
 	if err != nil {
 		return err
 	}
-	if *to != "" {
+	if toSet {
 		if err := cl.Transition(pos[0], *to); err != nil {
 			return err
 		}

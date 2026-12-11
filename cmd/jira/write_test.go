@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -18,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -266,8 +269,11 @@ func TestIssueCommentJSONAndUsage(t *testing.T) {
 		t.Fatalf("out = %q err = %v", out, err)
 	}
 	for _, args := range [][]string{
-		{"issue", "comment", "ACM-1"},
 		{"issue", "comment", "--body", "x"},
+		{"issue", "comment", "ACM-1", "--body", ""},
+		{"issue", "comment", "ACM-1", "--body", "x", "--limit", "3"},
+		{"issue", "comment", "ACM-1", "--limit", "-1"},
+		{"issue", "transition", "ACM-1", "--to", ""},
 		{"issue", "comment", "ACM-1", "ACM-2", "--body", "x"},
 	} {
 		_, calls, err := runCLI(t, nil, args...)
@@ -559,5 +565,84 @@ func TestCommentHTML200IsFailure(t *testing.T) {
 	}
 	if out != "" || len(calls) != 1 {
 		t.Errorf("stdout %q, calls %d", out, len(calls))
+	}
+}
+
+// commentPages serves n comments newest first, pageSize per page; comment i
+// is written by "A<i>", and the newest one mentions user u1.
+func commentPages(n, pageSize int) func(c call, w http.ResponseWriter) {
+	return func(c call, w http.ResponseWriter) {
+		if c.Method != "GET" {
+			panic("write on a read-only command: " + c.Method + " " + c.Path)
+		}
+		if c.Path == "/rest/api/2/user/bulk" {
+			w.Write([]byte(`{"isLast":true,"values":[{"accountId":"u1","displayName":"Ann Lee"}]}`))
+			return
+		}
+		start := 0
+		if m := regexp.MustCompile(`startAt=(\d+)`).FindStringSubmatch(c.RawQuery); m != nil {
+			start, _ = strconv.Atoi(m[1])
+		}
+		var items []string
+		for i := start; i < n && i < start+pageSize; i++ {
+			id := n - i
+			body := fmt.Sprintf("body %d", id)
+			if id == n {
+				body = "hi [~accountid:u1]"
+			}
+			items = append(items, fmt.Sprintf(`{"id":"%d","author":{"accountId":"a","displayName":"A%d"},"created":"2026-01-%02dT10:00:00.000+0000","body":%q}`, id, id, id%28+1, body))
+		}
+		fmt.Fprintf(w, `{"startAt":%d,"maxResults":%d,"total":%d,"comments":[%s]}`, start, pageSize, n, strings.Join(items, ","))
+	}
+}
+
+func TestIssueCommentListsNewest20OldestFirst(t *testing.T) {
+	out, calls, err := runCLI(t, commentPages(57, 100), "issue", "comment", "ACM-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls[0].Method != "GET" || calls[0].Path != "/rest/api/2/issue/ACM-1/comment" || !strings.Contains(calls[0].RawQuery, "orderBy=-created") {
+		t.Fatalf("calls[0] = %+v", calls[0])
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 20 || !strings.HasPrefix(lines[0], "A38 ") {
+		t.Fatalf("lines = %d, first = %q", len(lines), lines[0])
+	}
+	if !strings.HasPrefix(lines[19], "A57 ") || !strings.Contains(lines[19], "hi @Ann Lee") {
+		t.Fatalf("last = %q", lines[19])
+	}
+}
+
+func TestIssueCommentHintAndLimitZeroPages(t *testing.T) {
+	var errb strings.Builder
+	old := stderr
+	stderr = &errb
+	t.Cleanup(func() { stderr = old })
+	if _, _, err := runCLI(t, commentPages(57, 100), "issue", "comment", "ACM-1"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "more: showing 20 of 57; --limit N for more, --limit 0 for all\n"; errb.String() != want {
+		t.Fatalf("stderr = %q", errb.String())
+	}
+	errb.Reset()
+	out, calls, err := runCLI(t, commentPages(5, 3), "issue", "comment", "ACM-1", "--limit", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(strings.Split(out, "\n")); n != 5 || errb.String() != "" {
+		t.Fatalf("lines = %d, stderr = %q", n, errb.String())
+	}
+	gets := 0
+	for _, c := range calls {
+		if c.Path == "/rest/api/2/issue/ACM-1/comment" {
+			gets++
+		}
+	}
+	if gets != 2 {
+		t.Fatalf("comment GETs = %d, want 2", gets)
+	}
+	jout, _, err := runCLI(t, commentPages(2, 100), "issue", "comment", "ACM-1", "--json")
+	if err != nil || !strings.HasPrefix(jout, `[{`) || strings.Index(jout, `"A1"`) > strings.Index(jout, `"A2"`) {
+		t.Fatalf("json = %q err = %v", jout, err)
 	}
 }

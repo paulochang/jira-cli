@@ -27,7 +27,7 @@ Commands:
   issue view KEY [--fields a,b,c]
   issue fields --project P [--type T] [--required]   (createmeta: types, or fields of a type)
   issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]...
-  issue comment KEY --body B
+  issue comment KEY [--body B] [--limit N]   (lists comments without --body)
   issue transition KEY [--to NAME_OR_ID]   (lists transitions without --to)
   issue assign KEY --user USER | --unassign
   issue attach KEY FILE

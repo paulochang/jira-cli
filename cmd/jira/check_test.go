@@ -76,7 +76,7 @@ func TestCheckOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"site: http://127.0.0.1", "route: site http://127.0.0.1", "user: J Doe (acc-1)\n", "project: ACM\n",
-		"yes\tread issues, projects", "no\tcreate issues\tissue create\n", "yes\tTempo: log work\ttempo log\n",
+		"yes\tread issues, projects", "no\tcreate issues\tissue create\n", "yes\tcomment\tissue comment --body\n", "yes\tTempo: log work\ttempo log\n",
 		"board/sprint: yes\n", "tempo: ok\n", "note: permissions are the user's, not the token's scopes"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
@@ -159,7 +159,7 @@ func TestCheckJSONShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	// macos/JiraSetup.swift decodes these fields; keep them stable.
-	for _, want := range []string{`{"name":"assign","commands":"issue assign","allowed":false}`, `"user":"J Doe"`, `"displayName":"J Doe"`,
+	for _, want := range []string{`{"name":"assign","commands":"issue assign","allowed":false}`, `{"name":"comment","commands":"issue comment --body","allowed":true}`, `"user":"J Doe"`, `"displayName":"J Doe"`,
 		`"accountId":"acc-1"`, `"capabilities":[`, `"route":{"type":"site","url":"http://127.0.0.1`,
 		`"agile":{"allowed":false,"reason":"token scope"}`, `"tempo":{"configured":true,"ok":true}`} {
 		if !strings.Contains(out, want) {
