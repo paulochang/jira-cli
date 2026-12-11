@@ -69,7 +69,8 @@ jira api /rest/agile/1.0/board/42/sprint
 - Verified: `jira issue view ACM-10013 --fields attachment,comment` prints `Sample+Report.csv (83.0KB)` with no ID, and prints the comment with author, date and the wiki body.
 - Verified: `--raw` gives the attachment as `id 90001`, `filename Sample+Report.csv`, `mimeType text/csv`, `size 84992`, `content https://example.atlassian.net/rest/api/2/attachment/content/90001`. That `content` URL is on the site host, even though `docs/cloud-probe-2026-12-09.md` says the `self` URLs are on the gateway host. One more reason for `get` to build its own URL.
 - Verified: with a stale `JIRA_TOKEN` in the environment, `jira issue view` fails with `HTTP 401: unauthorized (check token/credentials)`, and bare `jira` with the keychain login succeeds.
-- From the docs, to probe before building: `GET /rest/api/2/attachment/{id}` (metadata), `GET /rest/api/2/attachment/content/{id}?redirect=false` (bytes, 200), and how the gateway route treats `content` (whether it also redirects, and to which host).
+- Verified: `GET https://example.atlassian.net/rest/api/2/attachment/content/90001?redirect=false` with Basic auth (email + classic API token) returns `200`, `Content-Type: text/csv;charset=UTF-8`, 84992 bytes (equal to `size`) and no redirect.
+- To probe before building: the same call without `redirect=false` (expected: a redirect to the media service), `GET /rest/api/2/attachment/{id}` (metadata), and the gateway route (`api.atlassian.com/ex/jira/<cloudId>`) for `content`.
 
 ## Testing
 
