@@ -6,7 +6,7 @@ The rules in SKILL.md apply, in particular "Write commands: ask first".
 
 ## Configuration details
 
-The credentials are already saved. Jira Setup (installed with the CLI in `/Applications`) or `jira login` stores the site URL and the Atlassian email in `~/.config/jira-cli/config.json` and, on macOS, the Jira API token and the Tempo API token in the login keychain (service `jira-cli`). So run `jira ...` directly, with nothing to load first. `jira me` is the cheapest check that they work.
+The credentials are already saved. Jira Setup (installed with the CLI in `/Applications`) or `jira login` stores the site URL and the Atlassian email in `~/.config/jira-cli/config.json` and, on macOS, the Jira API token and the Tempo API token in the login keychain (service `jira-cli`; the config file holds them instead when the keychain fails or off macOS). So run `jira ...` directly, with nothing to load first. `jira me` is the cheapest check that they work.
 
 Environment variables override the saved values when set and non-empty: `JIRA_URL`, `JIRA_EMAIL`, `JIRA_TOKEN`, `JIRA_API_URL` (the gateway URL, optional), `TEMPO_TOKEN`, `TEMPO_URL`, `JIRA_INSECURE` (can only turn insecure mode on), `JIRA_CA_FILE` and `JIRA_CONFIG`. The CLI never reads dotenv files itself.
 
@@ -31,4 +31,4 @@ Environment variables override the saved values when set and non-empty: `JIRA_UR
 - Board and sprint commands need a token with the Jira Software read scopes; with a scoped token that lacks them they fail with `scope does not match`.
 - Tempo: whether an empty worklog description is accepted, and whether `--force` is enough to write into an approved period, are unverified. Accounts that are not OPEN are listed with their status (`tempo accounts --all`) but never defaulted; an explicit closed `--account` is sent with a warning.
 - `issue create` does not validate `--field` values against createmeta; Jira's field errors are printed as returned.
-- The streamed upload and the no-echo `login` prompt are tested offline only.
+- The streamed upload is tested offline only, and the no-echo `login` prompt has no test.

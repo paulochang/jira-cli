@@ -1,5 +1,7 @@
 # Implementation plan: `jira api`, attachment download and the credential source, 2026-12-11
 
+Status: done (released in 0.4.0).
+
 This plan turns `docs/feature-request-attachments-api.md` into an ordered list of commits. It keeps the request's goal: an agent can read a whole ticket through `jira` without ever handling the token. It also sets up the CLI to grow until it exposes the whole Jira REST API, following how other CLIs with large APIs behind them do it ("Command shape: two layers", with sources under "References"). Where the plan changes the request, it says so and gives the reason.
 
 Nothing here encodes a response shape that hasn't been seen live. Any step that depends on one names the probe that has to pin it first (P0.x, P1.x).
