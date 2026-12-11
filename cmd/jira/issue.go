@@ -48,6 +48,8 @@ func cmdIssue(args []string) error {
 		return issueAttach(rest)
 	case "attachments":
 		return issueAttachments(rest)
+	case "changelog":
+		return issueChangelog(rest)
 	}
 	return usageError("unknown issue subcommand " + sub)
 }

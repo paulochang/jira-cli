@@ -22,6 +22,7 @@ var wrappers = map[string]string{
 	"POST /rest/api/2/issue":                                       "issue create",
 	"GET /rest/api/2/issue/{issueIdOrKey}/comment":                 "issue comment",
 	"POST /rest/api/2/issue/{issueIdOrKey}/comment":                "issue comment",
+	"GET /rest/api/2/issue/{issueIdOrKey}/changelog":               "issue changelog",
 	"GET /rest/api/2/issue/{issueIdOrKey}/transitions":             "issue transition",
 	"POST /rest/api/2/issue/{issueIdOrKey}/transitions":            "issue transition",
 	"PUT /rest/api/2/issue/{issueIdOrKey}/assignee":                "issue assign",

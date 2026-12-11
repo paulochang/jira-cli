@@ -34,6 +34,12 @@ jira attachment download --issue ACM-1234 --name '*.csv' --dir ./files
 jira attachment download 90001 90002
 ```
 
+Show what changed on an issue (newest 20 entries, or filter by field and date):
+
+```
+jira issue changelog ACM-1234 --field status --since 2026-12-01
+```
+
 Find a board and list its active sprints:
 
 ```
