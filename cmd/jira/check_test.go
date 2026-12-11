@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/paulochang/jira-cli/internal/client"
+	"github.com/paulochang/jira-cli/internal/config"
 )
 
 // checkServer fakes the reads `check` makes on Jira. Every permission is
@@ -146,7 +147,7 @@ func TestCheckTempoRejectsTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "tempo: tempo: HTTP 401: unauthorized (check token/credentials): Token is invalid\n") || !strings.Contains(out, "no\tTempo: log work") {
+	if !strings.Contains(out, "tempo: tempo: HTTP 401: unauthorized (check token/credentials): Token is invalid (token from TEMPO_TOKEN in the environment)\n") || !strings.Contains(out, "no\tTempo: log work") {
 		t.Errorf("stdout:\n%s", out)
 	}
 }
@@ -240,6 +241,64 @@ func TestCheckResolvesTheGatewayAndReportsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "route: gateway "+gw.URL+"/ex/jira/cid-9\n") {
+		t.Errorf("stdout:\n%s", out)
+	}
+}
+
+func TestCheckShowsEnvTokenHidingTheKeychain(t *testing.T) {
+	cloudTempoFake(t, 200)
+	kc := useFakeKeychain(t)
+	primeRun = func(u string) { kc[config.Origin(u)] = "kc-secret" }
+	seedConfig = `{"url":"{{URL}}","email":"saved@example.com","token_in_keychain":true,"tempo_token_in_keychain":true}`
+	t.Cleanup(func() { seedConfig = "" })
+	out, _, err := runCLI(t, checkServer(nil, "ok"), "check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"jira login: email env (JIRA_EMAIL), token env (JIRA_TOKEN; hides the keychain login saved by jira login)\n",
+		"tempo token: env (TEMPO_TOKEN; hides the keychain token saved by jira login)\n"} {
+		if !strings.Contains(out+"\n", want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Index(out, "route:") > strings.Index(out, "jira login:") || strings.Contains(out, "kc-secret") {
+		t.Errorf("line order or leak:\n%s", out)
+	}
+	cloudTempoFake(t, 200)
+	out, _, err = runCLI(t, checkServer(nil, "ok"), "check", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"credentials":{"jira":{"email":"env","shadows":"keychain","token":"env"},"tempo":{"shadows":"keychain","token":"env"}}`
+	if !strings.Contains(out, want) {
+		t.Errorf("stdout lacks %s: %s", want, out)
+	}
+}
+
+func TestCheckStdinAndFlagSources(t *testing.T) {
+	cloudTempoFake(t, 200)
+	withStdin(t, "candidate\n")
+	out, _, err := runCLI(t, checkServer(nil, "ok"), "check", "--token-stdin", "--email", "other@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "jira login: email flag, token stdin\n") || !strings.Contains(out, "tempo token: env (TEMPO_TOKEN)\n") {
+		t.Errorf("stdout:\n%s", out)
+	}
+}
+
+func TestCheckOmitsUnconfiguredTempoCredentials(t *testing.T) {
+	seedTempoToken = ""
+	out, _, err := runCLI(t, checkServer(nil, "ok"), "check", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"credentials":{"jira":{`) || strings.Contains(out, `"credentials":{"jira":{"email":"env","token":"env"},"tempo"`) {
+		t.Errorf("stdout: %s", out)
+	}
+	out, _, _ = runCLI(t, checkServer(nil, "ok"), "check")
+	if strings.Contains(out, "tempo token:") {
 		t.Errorf("stdout:\n%s", out)
 	}
 }

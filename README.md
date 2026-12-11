@@ -70,7 +70,7 @@ Jira Setup needs macOS 15 or later. Open it from Applications. It asks for three
 - A Jira API token. An API token is a long password made for programs. You create it on Atlassian's account page, and the app links to it.
 - Optionally, a Tempo API token, which you need for the `tempo` commands. You create it in Tempo's settings under API Integration.
 
-Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads).
+Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads). It also says where each credential comes from (environment, keychain or config file), and a 401 or 403 error ends with the same note, which helps when an environment variable hides your saved login.
 
 Never paste a token into a chat. Jira Setup is the place for it.
 

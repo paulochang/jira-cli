@@ -39,6 +39,10 @@ type Client struct {
 
 	tc tempoCache // answers reused within one run (see tempo.go)
 
+	// Where the credentials came from (config.Source values), for the source
+	// note on 401 and 403 errors. Empty means unknown.
+	emailSource, tokenSource, tempoTokenSource, tokenShadows, tempoTokenShadows config.Source
+
 	site    string // the configured site; BaseURL's origin until the route changes
 	settled bool   // the Jira route is final: api_url set, resolved, or the site accepted the token
 }
@@ -73,6 +77,9 @@ type Error struct {
 	Fields   map[string]string
 	Raw      string
 	Service  string // "jira" (default) or "tempo"
+	// Source says where the rejected credential came from, e.g. "token from
+	// the keychain". Set on 401 and 403 only; never a value, length or prefix.
+	Source string
 }
 
 func (e *Error) Error() string {
@@ -100,7 +107,63 @@ func (e *Error) Error() string {
 	if msg == "" { // an unknown status with no body
 		return fmt.Sprintf("%s: HTTP %d", svc, e.Status)
 	}
+	if e.Source != "" {
+		msg += " (" + e.Source + ")"
+	}
 	return fmt.Sprintf("%s: HTTP %d: %s", svc, e.Status, msg)
+}
+
+// credentialSource describes where the credentials of a target came from, or
+// "" when unknown. Jira's covers the email too when its source differs from
+// the token's; neither target ever mentions the other's.
+func (c *Client) credentialSource(t target) string {
+	if t == tempoTarget {
+		return tokenPhrase("TEMPO_TOKEN", c.tempoTokenSource, c.tempoTokenShadows, "token from the keychain, saved by jira login", "the keychain token saved by jira login")
+	}
+	tok := tokenPhrase("JIRA_TOKEN", c.tokenSource, c.tokenShadows, "token from the keychain", "the keychain login saved by jira login")
+	if tok == "" {
+		return ""
+	}
+	if c.emailSource != "" && c.emailSource != c.tokenSource {
+		var em string
+		switch c.emailSource {
+		case config.SourceEnv:
+			em = "email from JIRA_EMAIL in the environment"
+		case config.SourceFile:
+			em = "email from the config file"
+		case config.SourceFlag:
+			em = "email from --email"
+		case config.SourceKeychain:
+			em = "email from the keychain"
+		}
+		if em != "" {
+			return em + ", " + tok
+		}
+	}
+	return tok
+}
+
+func tokenPhrase(env string, src, shadows config.Source, keychain, shadowedKeychain string) string {
+	switch src {
+	case config.SourceEnv:
+		s := "token from " + env + " in the environment"
+		switch shadows {
+		case config.SourceKeychain:
+			s += ", which overrides " + shadowedKeychain
+		case config.SourceFile:
+			s += ", which overrides the token saved in the config file"
+		}
+		return s
+	case config.SourceKeychain:
+		return keychain
+	case config.SourceFile:
+		return "token from the config file"
+	case config.SourceFlag:
+		return "token from --token"
+	case config.SourceStdin:
+		return "token from stdin"
+	}
+	return ""
 }
 
 func New(cfg *config.Config) (*Client, error) {
@@ -152,6 +215,9 @@ func New(cfg *config.Config) (*Client, error) {
 		HTTP:       &http.Client{Timeout: 60 * time.Second, Transport: tr, CheckRedirect: noRedirect},
 		upload:     &http.Client{Transport: tr, CheckRedirect: noRedirect},
 		site:       cfg.URL,
+
+		emailSource: cfg.EmailSource, tokenSource: cfg.TokenSource, tempoTokenSource: cfg.TempoTokenSource,
+		tokenShadows: cfg.TokenShadows, tempoTokenShadows: cfg.TempoTokenShadows,
 	}
 	if cfg.TempoURL != "" {
 		c.TempoBase = cfg.TempoURL
@@ -405,6 +471,9 @@ func (c *Client) send(hc *http.Client, t target, req *http.Request, out any) err
 	if resp.StatusCode >= 300 {
 		e := parseError(resp.StatusCode, data)
 		e.Service = t.String()
+		if resp.StatusCode == 401 || resp.StatusCode == 403 {
+			e.Source = c.credentialSource(t)
+		}
 		if loc := resp.Header.Get("Location"); resp.StatusCode < 400 && loc != "" {
 			e.Messages = append(e.Messages, "redirected to "+loc+" (check the Jira URL)")
 		}

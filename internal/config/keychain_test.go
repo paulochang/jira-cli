@@ -127,3 +127,56 @@ func TestSecurityGetNotFound(t *testing.T) {
 		t.Errorf("got %q, %v", got, err)
 	}
 }
+
+func TestLoadRecordsCredentialSources(t *testing.T) {
+	kc := memKeychain{"https://j.example.com": "kc-pat", "tempo:https://j.example.com": "kc-tempo"}
+	// file: email and token from the file, Tempo from the keychain
+	file := `{"url":"https://j.example.com","email":"f@x","token":"ft","tempo_token_in_keychain":true}`
+	c := loadWith(t, file, kc, nil)
+	if c.EmailSource != SourceFile || c.TokenSource != SourceFile || c.TempoTokenSource != SourceKeychain ||
+		c.TokenShadows != "" || c.TempoTokenShadows != "" {
+		t.Errorf("file/keychain: %+v", c)
+	}
+	// keychain token
+	c = loadWith(t, `{"url":"https://j.example.com","token_in_keychain":true}`, kc, nil)
+	if c.TokenSource != SourceKeychain || c.EmailSource != "" {
+		t.Errorf("keychain: %+v", c)
+	}
+	// env over keychain, env over file, same server
+	both := `{"url":"https://j.example.com","email":"f@x","token":"ft","tempo_token_in_keychain":true}`
+	c = loadWith(t, both, kc, map[string]string{"JIRA_EMAIL": "e@x", "JIRA_TOKEN": "et", "TEMPO_TOKEN": "tt"})
+	if c.EmailSource != SourceEnv || c.TokenSource != SourceEnv || c.TokenShadows != SourceFile ||
+		c.TempoTokenSource != SourceEnv || c.TempoTokenShadows != SourceKeychain {
+		t.Errorf("env: %+v", c)
+	}
+	c = loadWith(t, `{"url":"https://j.example.com","token_in_keychain":true}`, kc, map[string]string{"JIRA_TOKEN": "et"})
+	if c.TokenShadows != SourceKeychain {
+		t.Errorf("keychain shadow: %+v", c)
+	}
+	// env with nothing saved: no shadow
+	c = loadWith(t, `{"url":"https://j.example.com"}`, kc, map[string]string{"JIRA_TOKEN": "et"})
+	if c.TokenSource != SourceEnv || c.TokenShadows != "" {
+		t.Errorf("nothing saved: %+v", c)
+	}
+	// another server: saved credentials dropped, so no shadows and no file sources
+	c = loadWith(t, both, kc, map[string]string{"JIRA_URL": "https://other.example.com", "JIRA_TOKEN": "et"})
+	if c.TokenSource != SourceEnv || c.TokenShadows != "" || c.EmailSource != "" || c.TempoTokenSource != "" || c.TempoTokenShadows != "" {
+		t.Errorf("other server: %+v", c)
+	}
+}
+
+func TestSaveNeverPersistsSources(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	t.Setenv("JIRA_CONFIG", p)
+	c := &Config{URL: "https://j.example.com", EmailSource: SourceEnv, TokenSource: SourceEnv, TempoTokenSource: SourceKeychain,
+		TokenShadows: SourceKeychain, TempoTokenShadows: SourceFile}
+	if _, err := Save(c); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(p)
+	for _, bad := range []string{"env", "keychain", "Source", "Shadows", "source", "shadows"} {
+		if strings.Contains(string(data), bad) {
+			t.Errorf("saved file mentions %q: %s", bad, data)
+		}
+	}
+}
