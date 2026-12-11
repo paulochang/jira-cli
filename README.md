@@ -97,6 +97,8 @@ jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
 
 Reading is always safe. Commands that change something are `issue create`, `issue comment --body`, `issue transition --to`, `issue assign`, `issue attach`, `api post`, `api put`, `api delete`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
 
+`attachment download` changes nothing in Jira. It writes files to disk atomically and never over an existing file without `--force`.
+
 The Tempo write commands are dry runs by default. A dry run is a rehearsal: the tool reads what it needs, shows what it would book, and sends nothing. Nothing is written until you add `--apply`:
 
 ```
@@ -149,7 +151,7 @@ Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh
 - `internal/config` loads settings from the config file and environment variables, and stores tokens in the macOS keychain.
 - `macos` has the Jira Setup app, a single SwiftUI file.
 - `skill/jira-cli` is the source of the Claude skill: `SKILL.md` plus `references/` with the detail it loads on demand.
-- `scripts` has the packaging script.
+- `scripts` has the packaging script (`package-macos.sh`), the release script (`release.sh`) and the API index refresh (`update-apispec.sh`).
 - `testdata/cloud` holds sanitised Jira and Tempo responses used by the tests.
 
-`CLAUDE.md` describes the design and the conventions in detail, and `docs/` has the Cloud migration plan and the notes from probing the live API.
+`CLAUDE.md` describes the design and the conventions in detail, and `docs/` has the plans, the probe notes and archived design records (marked Historical).

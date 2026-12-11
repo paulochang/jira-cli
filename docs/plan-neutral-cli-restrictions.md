@@ -1,6 +1,6 @@
 # Plan: remove the remaining CLI-only restrictions
 
-Status: approved 2026-12-11, to be executed by a subagent end to end. It follows `docs/plan-neutral-tempo-hours.md`, which removed the Tempo day cap. Its changes are in the working tree, uncommitted. Build on them and don't revert them.
+Status: done (released in 0.4.0). It followed `docs/plan-neutral-tempo-hours.md`, which removed the Tempo day cap.
 
 ## Codebase index (read first)
 

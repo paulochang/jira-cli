@@ -1,5 +1,7 @@
 # Tasks: `jira api`, attachment download, credential source
 
+Status: done (released in 0.4.0). The boxes below were never ticked.
+
 Source: `docs/implementation-plan-attachments-api.md`. Execute commit by commit, in the order below.
 
 ## Constraints

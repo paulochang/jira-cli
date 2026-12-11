@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- Skill: `login` keeps a token in the config file when the keychain fails or the machine isn't a Mac. `attachment download` writes local files (never over an existing one without `--force`) and changes nothing in Jira.
+- Skill: the Tempo dry-run warnings list is complete (half-hour rounding, empty comment, today or future dates, backfill, an account not on the issue, billable above hours).
+- Skill: `api get --raw --paginate` re-encodes the merged pages, and `issue changelog --json` has values whole.
+
 ## 0.4.0 (2026-12-11)
 
 - `jira api get`, `post`, `put` and `delete` send any Jira REST request, `jira api search` finds an endpoint and `jira api describe` shows its parameters. `post`, `put` and `delete` take a JSON body from `--input FILE` or `-`, and `--dry-run` shows the request without sending it.

@@ -1,6 +1,6 @@
 # Plan: stop the CLI from capping Tempo hours per day
 
-Status: proposed 2026-12-11. Meant to be executed by a subagent end to end.
+Status: done (released in 0.4.0).
 
 ## Codebase index (read first)
 

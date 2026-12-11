@@ -1,5 +1,7 @@
 # Feature request: attachment download, a read-only `api` command and the credential source in auth errors, 2026-12-11
 
+Status: done (released in 0.4.0).
+
 Goal: let an agent read a whole ticket through `jira` alone (description, comments, attachments and anything the CLI doesn't wrap yet) without ever handling the token or calling REST itself.
 
 It comes from one session on ACM-10013 (an AEM page report) in which Claude Code wrote an ADR from the ticket:
