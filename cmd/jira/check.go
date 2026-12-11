@@ -140,7 +140,7 @@ func cmdCheck(args []string) error {
 		return err
 	}
 	agile := agileStatus{Allowed: true}
-	if _, err := cl.Boards("", "", 1); err != nil {
+	if _, _, err := cl.Boards("", "", 1); err != nil {
 		agile = agileStatus{Error: err.Error()}
 		var ce *client.Error
 		if errors.As(err, &ce) && ce.Status == 401 && strings.Contains(ce.Error(), "scope") {

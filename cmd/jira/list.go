@@ -9,7 +9,7 @@ import (
 // list runs a "<noun> list" command that returns a slice of objects. extra
 // registers flags and may return a check run after parsing; header is called
 // after parsing so it can depend on flags.
-func list(name string, args []string, extra func(*flag.FlagSet) func() error, fetch func(*client.Client) ([]map[string]any, error),
+func list(name string, args []string, extra func(*flag.FlagSet) func() error, fetch func(*client.Client) ([]map[string]any, client.PageInfo, error),
 	header func() []string, cols func(map[string]any) []string) error {
 	fs, c := newFlags(name)
 	var check func() error
@@ -32,10 +32,12 @@ func list(name string, args []string, extra func(*flag.FlagSet) func() error, fe
 	if err != nil {
 		return err
 	}
-	items, err := fetch(cl)
+	items, info, err := fetch(cl)
 	if err != nil {
 		return err
 	}
+	// The hint goes to stderr, so --json stdout stays one JSON value.
+	defer printMore(moreHint(len(items), info.Total, info.More))
 	if c.json {
 		return c.printJSON(items)
 	}
@@ -47,9 +49,9 @@ func list(name string, args []string, extra func(*flag.FlagSet) func() error, fe
 	return nil
 }
 
-// limitFlag registers --limit (0 = all) and returns its post-parse check.
+// limitFlag registers --limit (default 50, 0 = all) and returns its post-parse check.
 func limitFlag(fs *flag.FlagSet, limit *int) func() error {
-	fs.IntVar(limit, "limit", 0, "maximum number of rows (0 = all)")
+	fs.IntVar(limit, "limit", 50, "maximum number of rows (default 50, 0 = all)")
 	return func() error {
 		if *limit < 0 {
 			return usageError("--limit must be >= 0")
@@ -78,7 +80,7 @@ func cmdProject(args []string) error {
 	return list("project list", rest, func(fs *flag.FlagSet) func() error {
 		fs.BoolVar(&lead, "lead", false, "include the project lead column")
 		return limitFlag(fs, &limit)
-	}, func(cl *client.Client) ([]map[string]any, error) {
+	}, func(cl *client.Client) ([]map[string]any, client.PageInfo, error) {
 		return cl.Projects(lead, limit)
 	}, func() []string {
 		if lead {
@@ -105,7 +107,7 @@ func cmdBoard(args []string) error {
 		fs.StringVar(&name, "name", "", "only boards whose name contains this text")
 		fs.StringVar(&project, "project", "", "only boards of this project key or ID")
 		return limitFlag(fs, &limit)
-	}, func(cl *client.Client) ([]map[string]any, error) {
+	}, func(cl *client.Client) ([]map[string]any, client.PageInfo, error) {
 		return cl.Boards(name, project, limit)
 	},
 		func() []string { return []string{"ID", "TYPE", "NAME"} },
@@ -130,7 +132,7 @@ func cmdSprint(args []string) error {
 			}
 			return checkLimit()
 		}
-	}, func(cl *client.Client) ([]map[string]any, error) {
+	}, func(cl *client.Client) ([]map[string]any, client.PageInfo, error) {
 		return cl.Sprints(board, state, limit)
 	}, func() []string { return []string{"ID", "STATE", "NAME", "START", "END"} },
 		func(m map[string]any) []string {

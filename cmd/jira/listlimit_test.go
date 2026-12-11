@@ -69,8 +69,7 @@ func TestProjectListLimit(t *testing.T) {
 	if q, _ := url.ParseQuery(calls[0].RawQuery); q.Get("maxResults") != "2" || q.Get("startAt") != "0" {
 		t.Errorf("query = %s", calls[0].RawQuery)
 	}
-	// Without a limit every page is fetched (50 per page here, so one is enough
-	// for 3 projects; a smaller server page size would loop on startAt).
+	// The default is 50, so 3 projects fit in one page.
 	out, calls, err = runCLI(t, h, "project", "list")
 	if err != nil || out != "KEY\tNAME\nA\ta\nB\tb\nC\tc" || len(calls) != 1 {
 		t.Fatalf("out %q err %v calls %d", out, err, len(calls))
@@ -176,7 +175,7 @@ func TestIssueListLimitStopsTokenPaging(t *testing.T) {
 	if second.MaxResults != 1 || second.NextPageToken != "tok1" { // only what the limit still needs
 		t.Errorf("second body = %s", calls[1].Body)
 	}
-	if got := b.String(); got != "showing the first 4 issues; more match (raise --limit, 0 = all)\n" {
+	if got := b.String(); got != "more: showing 4, more exist; --limit N for more, --limit 0 for all\n" {
 		t.Errorf("stderr %q", got)
 	}
 }
@@ -202,5 +201,100 @@ func TestIssueListLastPageEndsWithoutHint(t *testing.T) {
 	}
 	if b.String() != "" {
 		t.Errorf("stderr %q", b.String())
+	}
+}
+
+// listPages serves total items with ids 0..total-1 as startAt/maxResults pages
+// under "values"; withTotal adds the total, isLast is always present.
+func listPages(total int, withTotal bool) func(call, http.ResponseWriter) {
+	return func(c call, w http.ResponseWriter) {
+		q, _ := url.ParseQuery(c.RawQuery)
+		start, _ := strconv.Atoi(q.Get("startAt"))
+		max, _ := strconv.Atoi(q.Get("maxResults"))
+		vals := []any{}
+		for i := start; i < start+max && i < total; i++ {
+			vals = append(vals, map[string]any{"id": i, "key": "K" + strconv.Itoa(i), "type": "scrum", "name": "N" + strconv.Itoa(i), "state": "active"})
+		}
+		resp := map[string]any{"isLast": start+max >= total, "values": vals}
+		if withTotal {
+			resp["total"] = total
+		}
+		json.NewEncoder(w).Encode(resp)
+	}
+}
+
+func TestListsDefaultLimitAndMoreHint(t *testing.T) {
+	cmds := [][]string{{"project", "list"}, {"board", "list"}, {"sprint", "list", "--board", "3"}}
+	for _, args := range cmds {
+		for _, withTotal := range []bool{true, false} {
+			errb := captureStderr(t)
+			out, calls, err := runCLI(t, listPages(120, withTotal), args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(out, "\n"); n != 50 { // header + 50 rows, no trailing newline
+				t.Errorf("%v: %d lines", args, n)
+			}
+			q, _ := url.ParseQuery(calls[0].RawQuery)
+			if len(calls) != 1 || q.Get("maxResults") != "50" {
+				t.Errorf("%v: calls %d query %s", args, len(calls), calls[0].RawQuery)
+			}
+			want := "more: showing 50, more exist; --limit N for more, --limit 0 for all\n"
+			if withTotal {
+				want = "more: showing 50 of 120; --limit N for more, --limit 0 for all\n"
+			}
+			if errb.String() != want {
+				t.Errorf("%v total=%v: stderr %q", args, withTotal, errb.String())
+			}
+		}
+	}
+}
+
+func TestListsNoHintWhenEverythingFits(t *testing.T) {
+	for _, args := range [][]string{{"project", "list"}, {"board", "list"}, {"sprint", "list", "--board", "3"}, {"project", "list", "--limit", "5"}} {
+		errb := captureStderr(t)
+		if _, _, err := runCLI(t, listPages(5, true), args...); err != nil {
+			t.Fatal(err)
+		}
+		if errb.String() != "" {
+			t.Errorf("%v: stderr %q", args, errb.String())
+		}
+	}
+}
+
+func TestListsLimitZeroFetchesEverythingWithoutHint(t *testing.T) {
+	for _, args := range [][]string{{"project", "list"}, {"board", "list"}, {"sprint", "list", "--board", "3"}} {
+		errb := captureStderr(t)
+		out, calls, err := runCLI(t, listPages(120, false), append(args, "--limit", "0")...)
+		if err != nil || len(calls) != 3 || strings.Count(out, "\n") != 120 || errb.String() != "" {
+			t.Errorf("%v: err %v calls %d lines %d stderr %q", args, err, len(calls), strings.Count(out, "\n"), errb.String())
+		}
+	}
+}
+
+func TestListJSONStaysValidWithHint(t *testing.T) {
+	errb := captureStderr(t)
+	out, _, err := runCLI(t, listPages(120, true), "board", "list", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v []any
+	if err := json.Unmarshal([]byte(out), &v); err != nil || len(v) != 50 {
+		t.Fatalf("stdout is not one JSON array of 50: %v %d", err, len(v))
+	}
+	if !strings.HasPrefix(errb.String(), "more: showing 50 of 120;") {
+		t.Errorf("stderr %q", errb.String())
+	}
+}
+
+func TestIssueListDefaultLimitHintAndJSON(t *testing.T) {
+	errb := captureStderr(t)
+	out, calls, err := runCLI(t, tokenPages(10, 10), "issue", "list", "--jql", "x", "--json")
+	var v struct{ Issues []any }
+	if err != nil || json.Unmarshal([]byte(out), &v) != nil || len(v.Issues) != 50 || len(calls) != 5 {
+		t.Fatalf("err %v calls %d out %.80s", err, len(calls), out)
+	}
+	if errb.String() != "more: showing 50, more exist; --limit N for more, --limit 0 for all\n" {
+		t.Errorf("stderr %q", errb.String())
 	}
 }

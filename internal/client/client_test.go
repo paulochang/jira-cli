@@ -619,10 +619,10 @@ func TestCreateIssueExtraFields(t *testing.T) {
 
 func TestProjectsLeadExpand(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { w.Write([]byte(`{"isLast":true,"values":[]}`)) })
-	if _, err := c.Projects(false, 0); err != nil {
+	if _, _, err := c.Projects(false, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Projects(true, 0); err != nil {
+	if _, _, err := c.Projects(true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if (*reqs)[0].Path != "/rest/api/2/project/search" || (*reqs)[0].RawQuery != "maxResults=50&startAt=0" ||
@@ -640,7 +640,7 @@ func TestProjectsPageThroughStartAt(t *testing.T) {
 		}
 		w.Write([]byte(`{"startAt":2,"maxResults":2,"total":3,"isLast":true,"values":[{"key":"C"}]}`))
 	})
-	got, err := c.Projects(true, 0)
+	got, _, err := c.Projects(true, 0)
 	if err != nil || len(got) != 3 || got[2]["key"] != "C" || len(*reqs) != 2 {
 		t.Fatalf("got %v err %v reqs %d", got, err, len(*reqs))
 	}
@@ -654,7 +654,7 @@ func TestProjectsFixture(t *testing.T) {
 	c, _ := newServer(t, func(r rec, w http.ResponseWriter) {
 		w.Write([]byte(`{"isLast":true,"values":` + string(page["values"]) + `}`))
 	})
-	got, err := c.Projects(true, 0)
+	got, _, err := c.Projects(true, 0)
 	if err != nil || len(got) != 2 || got[0]["key"] != "PRJA" {
 		t.Fatalf("got %v err %v", got, err)
 	}
@@ -695,7 +695,7 @@ func TestProjectsLimitStopsPaging(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
 		w.Write([]byte(`{"isLast":false,"values":[{"key":"A"},{"key":"B"},{"key":"C"}]}`))
 	})
-	got, err := c.Projects(false, 2)
+	got, _, err := c.Projects(false, 2)
 	if err != nil || len(got) != 2 || got[1]["key"] != "B" || len(*reqs) != 1 {
 		t.Fatalf("got %v err %v reqs %d", got, err, len(*reqs))
 	}
@@ -780,7 +780,7 @@ func TestBoardsFiltersAndLimit(t *testing.T) {
 		max, _ := strconv.Atoi(q.Get("maxResults"))
 		io.WriteString(w, page(start, max, false))
 	})
-	got, err := c.Boards("Scrum", "ACM", 60)
+	got, _, err := c.Boards("Scrum", "ACM", 60)
 	if err != nil || len(got) != 60 {
 		t.Fatalf("len %d err %v", len(got), err)
 	}
@@ -799,7 +799,7 @@ func TestBoardsFiltersAndLimit(t *testing.T) {
 
 	// no filters: no extra params
 	c, reqs = newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"isLast":true,"values":[]}`) })
-	if _, err := c.Boards("", "", 0); err != nil {
+	if _, _, err := c.Boards("", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if (*reqs)[0].RawQuery != "maxResults=50&startAt=0" {
@@ -811,7 +811,7 @@ func TestSprintsLimit(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) {
 		io.WriteString(w, `{"isLast":false,"values":[{"id":1},{"id":2},{"id":3}]}`)
 	})
-	got, err := c.Sprints(7, "active", 2)
+	got, _, err := c.Sprints(7, "active", 2)
 	if err != nil || len(got) != 2 || len(*reqs) != 1 {
 		t.Fatalf("len %d reqs %d err %v", len(got), len(*reqs), err)
 	}
@@ -822,7 +822,7 @@ func TestSprintsLimit(t *testing.T) {
 
 func TestPagedStopsOnEmptyPage(t *testing.T) {
 	c, reqs := newServer(t, func(r rec, w http.ResponseWriter) { io.WriteString(w, `{"isLast":false,"values":[]}`) })
-	got, err := c.Boards("", "", 0)
+	got, _, err := c.Boards("", "", 0)
 	if err != nil || len(got) != 0 || len(*reqs) != 1 {
 		t.Fatalf("len %d reqs %d err %v", len(got), len(*reqs), err)
 	}

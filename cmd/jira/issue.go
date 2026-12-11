@@ -55,7 +55,7 @@ func cmdIssue(args []string) error {
 func issueList(args []string) error {
 	fs, c := newFlags("issue list")
 	jql := fs.String("jql", "", "JQL query")
-	limit := fs.Int("limit", 50, "max issues (0 = all)")
+	limit := fs.Int("limit", 50, "max issues (default 50, 0 = all)")
 	fieldsFlag := fs.String("fields", "", "comma-separated Jira fields to show as columns after KEY (default status,assignee,summary)")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -88,6 +88,7 @@ func issueList(args []string) error {
 		expandMentions(cl, all) // one lookup for the whole list
 	}
 	if c.json {
+		defer printMore(moreHint(len(res.Issues), 0, res.More))
 		return c.printJSON(res)
 	}
 	if custom {
@@ -100,7 +101,7 @@ func issueList(args []string) error {
 		}
 		table(append([]string{"KEY"}, fields...), rows)
 		if res.More {
-			fmt.Fprintf(stderr, "showing the first %d issues; more match (raise --limit, 0 = all)\n", len(res.Issues))
+			printMore(moreHint(len(res.Issues), 0, res.More))
 		}
 		return nil
 	}
@@ -112,7 +113,7 @@ func issueList(args []string) error {
 	}
 	table([]string{"KEY", "STATUS", "ASSIGNEE", "SUMMARY"}, rows)
 	if res.More {
-		fmt.Fprintf(stderr, "showing the first %d issues; more match (raise --limit, 0 = all)\n", len(res.Issues))
+		printMore(moreHint(len(res.Issues), 0, res.More))
 	}
 	return nil
 }

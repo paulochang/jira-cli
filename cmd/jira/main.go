@@ -23,7 +23,7 @@ Commands:
   me                            show the current user
   serverinfo                    show server information
   version                       show the CLI version and commit
-  issue list --jql Q [--limit N] [--fields a,b,c]
+  issue list --jql Q [--limit N (default 50, 0 = all)] [--fields a,b,c]
   issue view KEY [--fields a,b,c]
   issue fields --project P [--type T] [--required]   (createmeta: types, or fields of a type)
   issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]...
@@ -34,9 +34,9 @@ Commands:
   issue attachments KEY [--name GLOB]... [--type T]... [--limit N]   (files attached to an issue, newest first; the same filters as attachment download)
   attachment download ID... [--dir DIR | -o|--output FILE|DIR|-] [--force] [--dry-run]   (-o: one ID only; - writes to stdout; --dry-run prints the plan and downloads nothing)
   attachment download --issue KEY [--name GLOB]... [--type T]... [--dir DIR] [--force] [--dry-run]   (every attachment of the issue, or the filtered ones; plans and checks everything before any download)
-  project list [--lead] [--limit N]
-  board list [--name S] [--project KEY] [--limit N]
-  sprint list --board ID [--state active|future|closed] [--limit N]
+  project list [--lead] [--limit N (default 50, 0 = all)]
+  board list [--name S] [--project KEY] [--limit N (default 50, 0 = all)]
+  sprint list --board ID [--state active|future|closed] [--limit N (default 50, 0 = all)]
   tempo list [--from D] [--to D] [--user U] [--issue KEY]...   (Tempo worklogs; default: this week)
   tempo day [--from D] [--to D] [--user U]   (per day: required, logged, remaining hours)
   tempo period [--user U] [--date D]   (approval period containing D, default today; status OPEN, IN_REVIEW or APPROVED)
