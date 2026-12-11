@@ -59,6 +59,7 @@ These change the shared Jira instance. Run them only when the user explicitly as
 - `jira issue transition KEY --to NAME_OR_ID` (an ID always wins; if several transitions share the name, the CLI refuses and lists `name (id -> target)`, so rerun with the ID)
 - `jira issue assign KEY --user USER` or `jira issue assign KEY --unassign` (not both; `--user -1`, like `issue create --assignee -1`, means the project's automatic assignee)
 - `jira issue attach KEY FILE` (the file is streamed, so large files are fine; pipes such as `/dev/stdin` or `<(cmd)` work too and upload under that path's base name; use `--` before a file name starting with `-`)
+- `jira api post PATH [--input FILE|-] [--dry-run]`, `jira api put PATH [--input FILE|-] [--dry-run]` and `jira api delete PATH [--dry-run]` (send any `/rest/` path with that method; the body is JSON from `--input`, at most 10 MiB, checked before anything is sent; `delete` takes none. Always run with `--dry-run` first, which prints the method, the path with its query and the body and sends nothing, show it to the user, and run it without `--dry-run` only after a yes. There is no confirmation flag, no multipart upload and no `-X`. An empty answer prints `{"method":"DELETE","path":"/rest/api/2/...","ok":true}`; otherwise the response is pruned JSON, or verbatim with `--raw`. Find the endpoint with `api search` and `api describe` first)
 - `jira login [--url SITE] [--email E] [--token T | --token-stdin] [--tempo-token T | --tempo-token-stdin] [--insecure] [--ca-file F]` (verifies the Jira login with one read, never the Tempo token (use `jira check`), and saves to `~/.config/jira-cli/config.json` with 0600 permissions; on macOS the tokens go into the login keychain, service `jira-cli`, with the Jira token under the site origin and the Tempo token under `tempo:` plus it. `--tempo-token-stdin` alone keeps the saved Jira login and sends no request. A `--url` must be https; one on a different site drops all saved credentials. Each `-stdin` flag reads all of stdin, so give one per run. Environment variables are never saved)
 
 A request to "look at", "list" or "run the read commands" is never authorisation for a write.
@@ -90,7 +91,7 @@ What the dry run catches:
 
 ## Known gaps
 
-- Jira and Tempo write commands (create, comment, transition --to, assign, attach, `tempo log/edit/delete --apply`) are tested against fake servers only; they have not been run against the live Cloud site.
+- Jira and Tempo write commands (create, comment, transition --to, assign, attach, `api post/put/delete`, `tempo log/edit/delete --apply`) are tested against fake servers only; they have not been run against the live Cloud site.
 - Board and sprint commands need a token with the Jira Software read scopes; with a scoped token that lacks them they fail with `scope does not match`.
 - Tempo: whether an empty worklog description is accepted, and whether `--force` is enough to write into an approved period, are unverified. Accounts that are not OPEN are listed with their status (`tempo accounts --all`) but never defaulted; an explicit closed `--account` is sent with a warning.
 - `issue create` does not validate `--field` values against createmeta; Jira's field errors are printed as returned.

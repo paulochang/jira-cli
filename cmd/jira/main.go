@@ -50,6 +50,9 @@ Commands:
   api search TERMS... [--method M] [--limit N]   (find a REST endpoint in the embedded OpenAPI index; offline)
   api describe METHOD PATH   (parameters and body of an endpoint, and the jira command that wraps it; offline)
   api get PATH [--paginate] [--limit N] [--max-bytes N]   (GET any /rest/ path; pruned JSON, --raw verbatim; --limit needs --paginate)
+  api post PATH [--input FILE|-] [--dry-run]   (POST to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints the request and sends nothing)
+  api put PATH [--input FILE|-] [--dry-run]   (PUT to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints the request and sends nothing)
+  api delete PATH [--dry-run]   (DELETE any /rest/ path; a WRITE; --dry-run prints the request and sends nothing; an empty answer prints {"method","path","ok":true})
 
 USER is me, an accountId, an email or a display name; reads accept a single partial name, writes (issue create --assignee, issue assign --user) need it exact; ambiguous is an error listing the candidates.
 All commands accept --json (pruned; check's is never pruned), --raw (JSON without pruning), --insecure and --ca-file.

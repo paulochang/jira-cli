@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -31,6 +33,12 @@ func cmdAPI(args []string) error {
 		return cmdAPIDescribe(args[1:])
 	case "get":
 		return cmdAPIGet(args[1:])
+	case "post":
+		return cmdAPIWrite("POST", args[1:])
+	case "put":
+		return cmdAPIWrite("PUT", args[1:])
+	case "delete":
+		return cmdAPIWrite("DELETE", args[1:])
 	}
 	return usageError("api: unknown subcommand " + args[0])
 }
@@ -305,4 +313,106 @@ func outline(v any) string {
 		parts = append(parts, fmt.Sprintf("%s (%s)", e.key, describe(m[e.key])))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// maxAPIBody is the largest request body `jira api post|put` accepts.
+const maxAPIBody = 10 << 20
+
+// readAPIBody reads the JSON request body from FILE, or from stdin for "-",
+// and checks it. Anything wrong is a usage error, so nothing is sent.
+func readAPIBody(src string) (json.RawMessage, error) {
+	var r io.Reader = os.Stdin
+	if src != "-" {
+		f, err := os.Open(src)
+		if err != nil {
+			return nil, usageError("api: --input: " + err.Error())
+		}
+		defer f.Close()
+		r = f
+	}
+	b, err := io.ReadAll(io.LimitReader(r, maxAPIBody+1))
+	if err != nil {
+		return nil, usageError("api: --input: " + err.Error())
+	}
+	if len(b) > maxAPIBody {
+		return nil, usageError("api: --input is over 10 MiB")
+	}
+	if !json.Valid(b) {
+		return nil, usageError("api: --input is not valid JSON")
+	}
+	return json.RawMessage(b), nil
+}
+
+// cmdAPIWrite is `jira api post|put|delete`: the method is the subcommand.
+// --dry-run prints the request and sends nothing.
+func cmdAPIWrite(method string, args []string) error {
+	name := "api " + strings.ToLower(method)
+	fs, c := newFlags(name)
+	fs.Lookup("json").Usage = "accepted and changes nothing: the output is JSON already (pruned unless --raw)"
+	fs.Lookup("raw").Usage = "print the response body exactly as Jira sent it"
+	var input string
+	var dry bool
+	if method != "DELETE" {
+		fs.StringVar(&input, "input", "", "JSON request body: a file, or - for stdin (default: no body)")
+	}
+	fs.BoolVar(&dry, "dry-run", false, "print the request and send nothing")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usageError(name + ": expected PATH")
+	}
+	path, q, err := apiPath(pos[0])
+	if err != nil {
+		return err
+	}
+	var body json.RawMessage
+	if input != "" {
+		if body, err = readAPIBody(input); err != nil {
+			return err
+		}
+	}
+	if dry {
+		target := path
+		if len(q) > 0 {
+			target += "?" + q.Encode()
+		}
+		fmt.Println(method + " " + target)
+		if body != nil {
+			var ind bytes.Buffer
+			if err := json.Indent(&ind, body, "", "  "); err != nil {
+				return err
+			}
+			fmt.Println(ind.String())
+		}
+		return nil
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	var payload any
+	if body != nil {
+		payload = body
+	}
+	var raw json.RawMessage
+	if err := cl.Do(method, path, q, payload, &raw); err != nil {
+		return apiError(path, err)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		pj, err := encodeJSON(path)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("{\"method\":%q,\"path\":%s,\"ok\":true}\n", method, pj)
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return err
+	}
+	return c.emitAPI(v, raw, 0)
 }

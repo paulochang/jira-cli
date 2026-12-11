@@ -295,3 +295,124 @@ func TestAPIHelp(t *testing.T) {
 }
 
 func newOtherServer(h http.Handler) *httptest.Server { return httptest.NewServer(h) }
+
+func failOnCall(t *testing.T) func(call, http.ResponseWriter) {
+	return func(c call, w http.ResponseWriter) {
+		t.Errorf("unexpected request %s %s", c.Method, c.Path)
+		w.WriteHeader(500)
+	}
+}
+
+func TestAPIWriteMethods(t *testing.T) {
+	for _, m := range []string{"post", "put"} {
+		withStdin(t, `{"a": 1}`)
+		out, _, calls, err := runAPI(t, okJSON(`{"id":"1","self":"s","n":null}`), "api", m, "/rest/api/2/x?b=2&a=1", "--input", "-")
+		if err != nil || len(calls) != 1 {
+			t.Fatalf("%s: err %v calls %d", m, err, len(calls))
+		}
+		c := calls[0]
+		if c.Method != strings.ToUpper(m) || c.Path != "/rest/api/2/x" || c.RawQuery != "a=1&b=2" ||
+			c.Header.Get("Content-Type") != "application/json" || string(c.Body) != `{"a":1}` ||
+			c.Header.Get("X-Atlassian-Token") != "" {
+			t.Errorf("%s: %+v", m, c)
+		}
+		if out != `{"id":"1"}` {
+			t.Errorf("%s out %q", m, out)
+		}
+	}
+	// No body: no Content-Type.
+	_, _, calls, err := runAPI(t, okJSON(`{}`), "api", "post", "/rest/api/2/x")
+	if err != nil || len(calls) != 1 || len(calls[0].Body) != 0 || calls[0].Header.Get("Content-Type") != "" {
+		t.Fatalf("no body: %v %+v", err, calls)
+	}
+}
+
+func TestAPIWriteInputFile(t *testing.T) {
+	f := t.TempDir() + "/b.json"
+	os.WriteFile(f, []byte(`{"k":"v"}`), 0o600)
+	_, _, calls, err := runAPI(t, okJSON(`{}`), "api", "put", "/rest/api/2/x", "--input", f)
+	if err != nil || len(calls) != 1 || string(calls[0].Body) != `{"k":"v"}` {
+		t.Fatalf("%v %+v", err, calls)
+	}
+}
+
+func TestAPIDelete204Summary(t *testing.T) {
+	h := func(c call, w http.ResponseWriter) { w.WriteHeader(204) }
+	out, _, calls, err := runAPI(t, h, "api", "delete", "/rest/api/2/issue/K-1/remotelink/5")
+	if err != nil || len(calls) != 1 || calls[0].Method != "DELETE" {
+		t.Fatalf("%v %+v", err, calls)
+	}
+	if out != `{"method":"DELETE","path":"/rest/api/2/issue/K-1/remotelink/5","ok":true}` {
+		t.Errorf("out %q", out)
+	}
+}
+
+func TestAPIWriteUsageErrorsSendNothing(t *testing.T) {
+	bigFile := t.TempDir() + "/big.json"
+	os.WriteFile(bigFile, []byte(`"`+strings.Repeat("x", 10<<20)+`"`), 0o600)
+	cases := []struct {
+		stdin string
+		args  []string
+	}{
+		{`{bad`, []string{"api", "post", "/rest/api/2/x", "--input", "-"}},
+		{``, []string{"api", "put", "/rest/api/2/x", "--input", "-"}},
+		{``, []string{"api", "post", "/rest/api/2/x", "--input", bigFile}},
+		{``, []string{"api", "delete", "/rest/api/2/x", "--input", "-"}},
+		{``, []string{"api", "post", "https://evil.test/rest/api/2/x"}},
+		{``, []string{"api", "delete", "/rest/api/2/../x"}},
+		{``, []string{"api", "post"}},
+		{``, []string{"api", "post", "/rest/api/2/x", "--input", "/nonexistent/file.json"}},
+	}
+	for _, tc := range cases {
+		withStdin(t, tc.stdin)
+		_, _, calls, err := runAPI(t, failOnCall(t), tc.args...)
+		var ue usageError
+		var fe flagError
+		if !errors.As(err, &ue) && !errors.As(err, &fe) || len(calls) != 0 {
+			t.Errorf("%v: err %v calls %d", tc.args, err, len(calls))
+		}
+	}
+}
+
+func TestAPIWriteDryRun(t *testing.T) {
+	withStdin(t, `{"a":[1,2]}`)
+	out, _, calls, err := runAPI(t, failOnCall(t), "api", "post", "/rest/api/2/x?z=1", "--input", "-", "--dry-run")
+	want := "POST /rest/api/2/x?z=1\n{\n  \"a\": [\n    1,\n    2\n  ]\n}"
+	if err != nil || len(calls) != 0 || out != want {
+		t.Fatalf("err %v calls %d out %q", err, len(calls), out)
+	}
+	out, _, calls, err = runAPI(t, failOnCall(t), "api", "delete", "/rest/api/2/x/1", "--dry-run")
+	if err != nil || len(calls) != 0 || out != "DELETE /rest/api/2/x/1" {
+		t.Fatalf("err %v calls %d out %q", err, len(calls), out)
+	}
+}
+
+func TestAPIWrite400FieldErrors(t *testing.T) {
+	h := func(c call, w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(400)
+		w.Write([]byte(`{"errorMessages":[],"errors":{"summary":"Summary is required"}}`))
+	}
+	withStdin(t, `{}`)
+	_, _, _, err := runAPI(t, h, "api", "post", "/rest/api/2/issue", "--input", "-")
+	if err == nil || !strings.Contains(err.Error(), "summary") || !strings.Contains(err.Error(), "Summary is required") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAPIWriteRawVerbatim(t *testing.T) {
+	body := `{ "b":1,  "self":"http://x", "n":null }`
+	out, _, _, err := runAPI(t, okJSON(body), "api", "post", "/rest/api/2/x", "--raw")
+	if err != nil || out != body {
+		t.Fatalf("err %v out %q", err, out)
+	}
+}
+
+func TestAPIWriteHelp(t *testing.T) {
+	for _, m := range []string{"post", "put", "delete"} {
+		h := helpOf(t, "api", m, "-h")
+		if h.code != 0 || h.calls != 0 || !strings.Contains(h.out, "-dry-run") || strings.Contains(h.out, "-yes") {
+			t.Errorf("%s -h: %+v", m, h)
+		}
+	}
+}

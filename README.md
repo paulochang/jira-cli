@@ -77,11 +77,17 @@ jira api search remote link
 jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
 ```
 
+`jira api post PATH`, `jira api put PATH` and `jira api delete PATH` change data. Put `--dry-run` on them to see the request (method, path, query, body) without sending anything; the body comes from `--input FILE` or `--input -`. To let Claude Code read freely but ask before any write, allow only the read subcommands in `.claude/settings.json` and never `Bash(jira api:*)`:
+
+```
+{ "permissions": { "allow": ["Bash(jira api get:*)", "Bash(jira api search:*)", "Bash(jira api describe:*)"] } }
+```
+
 `jira help` lists every command, and `jira <command> -h` lists the flags of one command. Add `--json` to any command when a program needs exact values instead of a table.
 
 ## Safety
 
-Reading is always safe. Commands that change something are `issue create`, `issue comment --body`, `issue transition --to`, `issue assign`, `issue attach`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
+Reading is always safe. Commands that change something are `issue create`, `issue comment --body`, `issue transition --to`, `issue assign`, `issue attach`, `api post`, `api put`, `api delete`, `login`, and `tempo log`, `tempo edit` and `tempo delete` with `--apply`. Run them only when you mean to. The Claude skill follows the same rule: it asks before it writes.
 
 The Tempo write commands are dry runs by default. A dry run is a rehearsal: the tool reads what it needs, shows what it would book, and sends nothing. Nothing is written until you add `--apply`:
 
