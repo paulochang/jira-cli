@@ -47,6 +47,13 @@ jira board list --project ACM
 jira sprint list --board 123 --state active
 ```
 
+Find a field ID (for example a custom field):
+
+```
+jira field list --search "story points"
+jira field list --custom --limit 0
+```
+
 Check your Tempo hours. Tempo is the timesheet app inside Jira.
 
 ```

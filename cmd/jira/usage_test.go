@@ -128,6 +128,7 @@ func TestGroupHelpListsSubcommands(t *testing.T) {
 		{[]string{"tempo"}, 2, []string{"  tempo log "}},
 		{[]string{"project", "-h"}, 0, []string{"  project list "}},
 		{[]string{"board", "-h"}, 0, []string{"  board list "}},
+		{[]string{"field", "-h"}, 0, []string{"  field list "}},
 		{[]string{"sprint"}, 2, []string{"  sprint list "}},
 	}
 	for _, tc := range cases {

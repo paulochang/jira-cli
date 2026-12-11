@@ -92,7 +92,7 @@ func loadInventory(t *testing.T) *inventory {
 		}
 	}
 	subs := map[string][]string{"issue": funcStrings(files, "cmdIssue", true), "tempo": funcStrings(files, "cmdTempo", true), "api": funcStrings(files, "cmdAPI", true), "attachment": funcStrings(files, "cmdAttachment", true)}
-	for _, g := range []string{"project", "board", "sprint"} {
+	for _, g := range []string{"project", "board", "sprint", "field"} {
 		subs[g] = funcStrings(files, "subcommand", false)
 	}
 	for _, top := range in.tops {

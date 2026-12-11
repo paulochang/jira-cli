@@ -31,6 +31,8 @@ var wrappers = map[string]string{
 	"GET /rest/api/2/attachment/{id}":                              "attachment download",
 	"GET /rest/api/2/attachment/content/{id}":                      "attachment download",
 	"GET /rest/api/2/project/search":                               "project list",
+	"GET /rest/api/2/field/search":                                 "field list",
+	"GET /rest/api/2/field":                                        "field list",
 	"GET /rest/agile/1.0/board":                                    "board list",
 	"GET /rest/agile/1.0/board/{boardId}/sprint":                   "sprint list",
 }

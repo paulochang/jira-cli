@@ -38,6 +38,7 @@ Commands:
   project list [--lead] [--limit N (default 50, 0 = all)]
   board list [--name S] [--project KEY] [--limit N (default 50, 0 = all)]
   sprint list --board ID [--state active|future|closed] [--limit N (default 50, 0 = all)]
+  field list [--search S] [--custom] [--limit N (default 20, 0 = all)]
   tempo list [--from D] [--to D] [--user U] [--issue KEY]...   (Tempo worklogs; default: this week)
   tempo day [--from D] [--to D] [--user U]   (per day: required, logged, remaining hours)
   tempo period [--user U] [--date D]   (approval period containing D, default today; status OPEN, IN_REVIEW or APPROVED)
@@ -265,6 +266,8 @@ func run(args []string) error {
 		return cmdBoard(rest)
 	case "sprint":
 		return cmdSprint(rest)
+	case "field":
+		return cmdField(rest)
 	case "tempo":
 		return cmdTempo(rest)
 	case "api":

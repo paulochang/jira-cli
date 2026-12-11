@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -299,6 +300,68 @@ func (c *Client) Sprints(boardID int, state string, limit int) ([]map[string]any
 		q.Set("state", state)
 	}
 	return c.paged(fmt.Sprintf("/rest/agile/1.0/board/%d/sprint", boardID), q, 50, limit)
+}
+
+// Fields lists field definitions through /field/search, sorted by name.
+// custom restricts to custom fields (server-side type=custom). Without search
+// the server orders and pages (limit <= 0 means all). With search, /field/search
+// matches names and descriptions only, never IDs, so the matches for
+// query=search (all pages) and, when search has no spaces, id=search (an exact
+// ID) are merged, narrowed to fields whose name or ID contains search
+// (case-insensitive), sorted by name and then cut to limit. Total is the match
+// count in that case.
+func (c *Client) Fields(search string, custom bool, limit int) ([]map[string]any, PageInfo, error) {
+	q := url.Values{}
+	if custom {
+		q.Set("type", "custom")
+	}
+	if search == "" {
+		q.Set("orderBy", "name")
+		return c.paged("/rest/api/2/field/search", q, 100, limit)
+	}
+	var all []map[string]any
+	seen := map[string]bool{}
+	add := func(extra string, val string) error {
+		qq := url.Values{}
+		for k, v := range q {
+			qq[k] = v
+		}
+		qq.Set(extra, val)
+		items, _, err := c.paged("/rest/api/2/field/search", qq, 100, 0)
+		for _, it := range items {
+			id, _ := it["id"].(string)
+			name, _ := it["name"].(string)
+			if seen[id] || !(containsFold(id, search) || containsFold(name, search)) {
+				continue
+			}
+			seen[id] = true
+			all = append(all, it)
+		}
+		return err
+	}
+	if err := add("query", search); err != nil {
+		return nil, PageInfo{}, err
+	}
+	if !strings.ContainsAny(search, " \t") {
+		if err := add("id", search); err != nil {
+			return nil, PageInfo{}, err
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		a, _ := all[i]["name"].(string)
+		b, _ := all[j]["name"].(string)
+		return strings.ToLower(a) < strings.ToLower(b)
+	})
+	info := PageInfo{Total: len(all)}
+	if limit > 0 && len(all) > limit {
+		all = all[:limit]
+		info.More = true
+	}
+	return all, info, nil
+}
+
+func containsFold(s, sub string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
 
 // Attach uploads size bytes from r as an attachment named after filename.

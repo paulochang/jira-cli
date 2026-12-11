@@ -2,6 +2,8 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"strings"
 
 	"github.com/paulochang/jira-cli/internal/client"
 )
@@ -51,7 +53,11 @@ func list(name string, args []string, extra func(*flag.FlagSet) func() error, fe
 
 // limitFlag registers --limit (default 50, 0 = all) and returns its post-parse check.
 func limitFlag(fs *flag.FlagSet, limit *int) func() error {
-	fs.IntVar(limit, "limit", 50, "maximum number of rows (default 50, 0 = all)")
+	return limitFlagDefault(fs, limit, 50)
+}
+
+func limitFlagDefault(fs *flag.FlagSet, limit *int, def int) func() error {
+	fs.IntVar(limit, "limit", def, fmt.Sprintf("maximum number of rows (default %d, 0 = all)", def))
 	return func() error {
 		if *limit < 0 {
 			return usageError("--limit must be >= 0")
@@ -139,4 +145,88 @@ func cmdSprint(args []string) error {
 			return []string{str(m, "id"), str(m, "state"), str(m, "name"),
 				orDash(date(str(m, "startDate"))), orDash(date(str(m, "endDate")))}
 		})
+}
+
+func cmdField(args []string) error {
+	rest, err := subcommand("field", args)
+	if err != nil {
+		return err
+	}
+	var search string
+	var custom bool
+	var limit int
+	fs, c := newFlags("field list")
+	fs.StringVar(&search, "search", "", "only fields whose ID or name contains this text (case-insensitive)")
+	fs.BoolVar(&custom, "custom", false, "only custom fields")
+	checkLimit := limitFlagDefault(fs, &limit, 20)
+	pos, err := parse(fs, rest)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageError("field list: unexpected argument " + pos[0])
+	}
+	if err := checkLimit(); err != nil {
+		return err
+	}
+	cl, err := c.client()
+	if err != nil {
+		return err
+	}
+	items, info, err := cl.Fields(search, custom, limit)
+	if err != nil {
+		return err
+	}
+	defer printMore(moreHint(len(items), info.Total, info.More))
+	if c.json {
+		if c.raw {
+			return c.printJSON(items)
+		}
+		out := make([]any, len(items))
+		for i, it := range items {
+			out[i] = fieldJSON(it)
+		}
+		return c.printJSON(out)
+	}
+	rows := make([][]string, len(items))
+	for i, it := range items {
+		rows[i] = []string{str(it, "id"), str(it, "name"), fieldType(it)}
+	}
+	table([]string{"ID", "NAME", "TYPE"}, rows)
+	return nil
+}
+
+// isCustomField reports whether a /field/search value is a custom field: that
+// endpoint has no custom flag, so it comes from schema.custom or the ID prefix.
+func isCustomField(m map[string]any) bool {
+	return str(m, "schema", "custom") != "" || strings.HasPrefix(str(m, "id"), "customfield_")
+}
+
+// fieldType is schema.type, plus the last segment of schema.custom in
+// parentheses for custom fields, for example "string (textfield)".
+func fieldType(m map[string]any) string {
+	t := str(m, "schema", "type")
+	if cu := str(m, "schema", "custom"); cu != "" {
+		cu = cu[strings.LastIndexAny(cu, ":/")+1:]
+		if t == "" {
+			return cu
+		}
+		return t + " (" + cu + ")"
+	}
+	return orDash(t)
+}
+
+func fieldJSON(m map[string]any) map[string]any {
+	o := map[string]any{"id": m["id"], "name": m["name"], "custom": isCustomField(m)}
+	sc := map[string]any{}
+	if v := str(m, "schema", "type"); v != "" {
+		sc["type"] = v
+	}
+	if v := str(m, "schema", "custom"); v != "" {
+		sc["custom"] = v
+	}
+	if len(sc) > 0 {
+		o["schema"] = sc
+	}
+	return o
 }
