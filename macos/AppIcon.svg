@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E2738"/>
+      <stop offset="1" stop-color="#0B1020"/>
+    </linearGradient>
+    <linearGradient id="jblue" gradientUnits="userSpaceOnUse" x1="0" y1="334" x2="0" y2="770">
+      <stop offset="0" stop-color="#4C9AFF"/>
+      <stop offset="1" stop-color="#0065FF"/>
+    </linearGradient>
+    <clipPath id="plateClip">
+      <rect x="100" y="100" width="824" height="824" rx="185"/>
+    </clipPath>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <!-- the window: a macOS-grid plate -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#plate)" filter="url(#shadow)"/>
+  <g clip-path="url(#plateClip)">
+    <!-- title bar -->
+    <rect x="100" y="100" width="824" height="116" fill="#2C3548"/>
+    <rect x="100" y="216" width="824" height="4" fill="#0B1020" opacity="0.6"/>
+    <circle cx="214" cy="158" r="22" fill="#FF5F57"/>
+    <circle cx="282" cy="158" r="22" fill="#FEBC2E"/>
+    <circle cx="350" cy="158" r="22" fill="#28C840"/>
+  </g>
+  <!-- prompt -->
+  <path d="M196 452 L292 540 L196 628" fill="none" stroke="#E2E8F0" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- the J -->
+  <g fill="none" stroke="url(#jblue)" stroke-width="92" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M508 380 H 712"/>
+    <path d="M672 380 V 608 A 112 112 0 0 1 448 608"/>
+  </g>
+  <!-- block cursor -->
+  <rect x="790" y="690" width="64" height="84" rx="8" fill="#E2E8F0" opacity="0.85"/>
+</svg>

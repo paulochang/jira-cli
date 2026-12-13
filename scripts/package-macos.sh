@@ -122,7 +122,7 @@ notarize() { # $1 = file
 
 rm -rf "$BUILD" "$PKG" "$DMG" "$PLUGIN_ZIP" "$SKILL_ZIP"
 APP="$BUILD/root/Applications/Jira Setup.app"
-mkdir -p "$BUILD/root/usr/local/bin" "$APP/Contents/MacOS" "$BUILD/dmg"
+mkdir -p "$BUILD/root/usr/local/bin" "$APP/Contents/MacOS" "$APP/Contents/Resources" "$BUILD/dmg"
 
 echo "==> building jira $VERSION (arm64, amd64)"
 for arch in arm64 amd64; do
@@ -139,11 +139,13 @@ for arch in arm64 x86_64; do
 		macos/JiraSetup.swift -o "$BUILD/setup-$arch"
 done
 lipo -create -output "$APP/Contents/MacOS/Jira Setup" "$BUILD/setup-arm64" "$BUILD/setup-x86_64"
+cp macos/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns" # from macos/AppIcon.svg via scripts/make-icon.sh
 cat >"$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 	<key>CFBundleExecutable</key><string>Jira Setup</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>$PKG_ID.setup</string>
 	<key>CFBundleName</key><string>Jira Setup</string>
 	<key>CFBundlePackageType</key><string>APPL</string>

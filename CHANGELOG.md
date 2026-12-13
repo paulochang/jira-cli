@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 (unreleased)
+
+- Jira Setup has its own app icon: a terminal window with a blue J (`macos/AppIcon.svg`, built into `macos/AppIcon.icns` by `scripts/make-icon.sh`).
+
 ## 0.5.0 (2026-12-13)
 
 - `scripts/release.sh` tags with `--cleanup=verbatim`, so the `## X.Y.Z (date)` heading survives in the tag message.
