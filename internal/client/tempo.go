@@ -17,9 +17,16 @@ import (
 // them on another host (api.eu.tempo.io), so following them would send the
 // token somewhere nobody configured.
 
+// WorklogNotFoundError is what GetWorklog returns when Tempo answers 404.
+type WorklogNotFoundError struct{ ID int }
+
+func (e *WorklogNotFoundError) Error() string {
+	return fmt.Sprintf("tempo: worklog %d not found", e.ID)
+}
+
 // tempoPageSize is the limit sent with paged Tempo requests; a variable so
 // tests can force several pages.
-var tempoPageSize = 1000
+var tempoPageSize = 50
 
 // tempoCache holds answers that don't change during one run.
 type tempoCache struct {
@@ -222,7 +229,7 @@ func (c *Client) GetWorklog(id int) (Worklog, error) {
 	err := c.DoTempo("GET", "/worklogs/"+strconv.Itoa(id), nil, nil, &w)
 	var e *Error
 	if errors.As(err, &e) && e.Status == 404 {
-		return Worklog{}, fmt.Errorf("tempo: worklog %d not found", id)
+		return Worklog{}, &WorklogNotFoundError{ID: id}
 	}
 	if err != nil {
 		return Worklog{}, err

@@ -378,14 +378,28 @@ func cmdAPIWrite(method string, args []string) error {
 		if len(q) > 0 {
 			target += "?" + q.Encode()
 		}
-		fmt.Println(method + " " + target)
+		var one bytes.Buffer
 		if body != nil {
-			var ind bytes.Buffer
-			if err := json.Indent(&ind, body, "", "  "); err != nil {
+			if err := json.Compact(&one, body); err != nil {
 				return err
 			}
-			fmt.Println(ind.String())
 		}
+		if c.json {
+			v := map[string]any{"dryRun": true, "method": method, "path": target}
+			if body != nil {
+				v["body"] = json.RawMessage(one.Bytes())
+			}
+			js, err := encodeJSON(v)
+			if err != nil {
+				return err
+			}
+			fmt.Println(js)
+		} else if body != nil {
+			fmt.Printf("would %s %s (%d bytes)\n%s\n", method, target, one.Len(), one.String())
+		} else {
+			fmt.Printf("would %s %s\n", method, target)
+		}
+		fmt.Fprintln(stderr, "dry run: drop --dry-run to send")
 		return nil
 	}
 	cl, err := c.client()

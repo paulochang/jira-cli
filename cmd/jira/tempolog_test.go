@@ -70,12 +70,11 @@ func TestTempoLogDryRunSendsNoWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "2026-10-20 0→2 (+2) / 8\n" +
-		"  ACM-1\t2\t1000000004(last-used)\tdid **x** ⏎ and y\n" +
-		"account allocation is checked by Tempo at create time"
+		"  ACM-1\t2\t1000000004(last-used)\tdid **x** ⏎ and y"
 	if out != want {
 		t.Errorf("out:\n%s\nwant:\n%s", out, want)
 	}
-	if errb.Len() != 0 {
+	if errb.String() != "note: account allocation is checked by Tempo at create time\ndry run: add --apply to write\n" {
 		t.Errorf("stderr %q", errb.String())
 	}
 	if len(f.creating()) != 0 {
@@ -440,13 +439,18 @@ func TestTempoLogSkipsAlreadyLogged(t *testing.T) {
 	f.writes = true
 	f.worklogs = append(f.worklogs, f.wl(55, "2026-10-20", "09:00:00", "ACM-1", 7200, "1000000004", "c"))
 	args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "2", "--comment", "c"}
+	errd := captureStderr(t)
 	out, err := f.run(args...)
 	if err != nil || !strings.Contains(out, "skip\t2026-10-20\tACM-1\t2\tskip: already logged as ID 55") {
 		t.Errorf("dry run: %v\n%s", err, out)
 	}
+	if !strings.HasSuffix(errd.String(), "nothing to do: 1 already logged\n") || strings.Contains(errd.String(), "dry run:") {
+		t.Errorf("dry run stderr %q", errd.String())
+	}
+	errb := captureStderr(t)
 	out, err = f.run(append(args, "--apply")...)
-	if err != nil || out != "nothing to log: 1 already logged" || len(f.creating()) != 0 {
-		t.Errorf("apply: %v %q", err, out)
+	if err != nil || out != "" || errb.String() != "nothing to do: 1 already logged\n" || len(f.creating()) != 0 {
+		t.Errorf("apply: %v %q %q", err, out, errb.String())
 	}
 	// a fill is skipped too when its issue and comment exist, before it is resolved
 	out, err = f.run("tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "fill", "--comment", "c")
@@ -462,7 +466,7 @@ func TestTempoLogDuplicateMatchesByIssueIDWhenJiraHidesTheKey(t *testing.T) {
 	f.worklogs = append(f.worklogs, f.wl(55, "2026-10-20", "09:00:00", "ACM-1", 7200, "1000000004", "c"))
 	args := []string{"tempo", "log", "--issue", "ACM-1", "--date", "2026-10-20", "--hours", "2", "--comment", "c", "--apply"}
 	out, err := f.run(args...)
-	if err != nil || out != "nothing to log: 1 already logged" || len(f.creating()) != 0 {
+	if err != nil || out != "" || len(f.creating()) != 0 {
 		t.Errorf("%v %q creates %d", err, out, len(f.creating()))
 	}
 }

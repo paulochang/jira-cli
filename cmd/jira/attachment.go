@@ -223,7 +223,9 @@ func issueAttachments(args []string) error {
 		if err := c.printJSON(list); err != nil {
 			return err
 		}
-	} else if len(shownAtts) > 0 {
+	} else if len(shownAtts) == 0 {
+		noResults()
+	} else {
 		rows := make([][]string, len(shownAtts))
 		for i, a := range shownAtts {
 			rows[i] = []string{a.ID, shown(a.Name), a.Mime, sizeOf(a), date(a.Created), orDash(shown(a.Author))}
@@ -232,10 +234,16 @@ func issueAttachments(args []string) error {
 	}
 	printMore(moreHint(len(shownAtts), len(all), len(shownAtts) < len(all)))
 	if len(shownAtts) > 0 {
-		fmt.Fprintf(stderr, "total: %s, %s; download with jira attachment download --issue %s (same filters) or by ID\n",
+		fmt.Fprintf(stderr, "note: %s, %s; download with jira attachment download --issue %s (same filters) or by ID\n",
 			plural(len(all), "file"), humanSize(totalSize(all)), pos[0])
 	}
 	return nil
+}
+
+// problemsError is the error of a download refused before anything was
+// fetched: at most five problems, then "+N more".
+func problemsError(problems []string) error {
+	return fmt.Errorf("nothing downloaded; fix these first:\n  %s", strings.Join(capLines(problems), "\n  "))
 }
 
 func cmdAttachment(args []string) error {
@@ -534,7 +542,7 @@ func attachmentDownload(args []string) error {
 		items = append(items, it)
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("nothing downloaded; fix these first:\n  %s", strings.Join(problems, "\n  "))
+		return problemsError(problems)
 	}
 
 	files := make([]attachment, len(items))
@@ -589,7 +597,7 @@ func attachmentDownload(args []string) error {
 			if it.att.Size >= 0 && n != it.att.Size {
 				return fail(i, fmt.Errorf("got %d bytes, expected %d", n, it.att.Size))
 			}
-			fmt.Fprintf(stderr, "saved %s (%s) to stdout\n", shown(it.att.Name), sizeOf(it.att))
+			fmt.Fprintf(stderr, "note: saved %s (%s) to stdout\n", shown(it.att.Name), sizeOf(it.att))
 			return nil
 		}
 		err := writeAtomic(it.dest, it.att.Size, *force, func(w io.Writer) (int64, error) { return cl.Download(p, q, w, *follow) })

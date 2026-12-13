@@ -162,7 +162,12 @@ func (c *common) printJSON(v any) error {
 }
 
 // table prints tab-separated rows: no column padding, which wastes tokens.
+// With no rows it prints nothing on stdout and "no results" on stderr.
 func table(header []string, rows [][]string) {
+	if len(rows) == 0 {
+		noResults()
+		return
+	}
 	fmt.Println(strings.Join(header, "\t"))
 	for _, r := range rows {
 		fmt.Println(strings.Join(r, "\t"))

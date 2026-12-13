@@ -76,6 +76,7 @@ func fetchChangelog(cl *client.Client, key string, names []string, since time.Ti
 	path := "/rest/api/2/issue/" + url.PathEscape(key) + "/changelog"
 	var probe clPage
 	if err = cl.Do("GET", path, url.Values{"startAt": {"0"}, "maxResults": {"0"}}, nil, &probe); err != nil {
+		err = client.IssueNotFound(key, err)
 		return
 	}
 	total = probe.Total
@@ -132,13 +133,16 @@ func fetchChangelog(cl *client.Client, key string, names []string, since time.Ti
 	return got, false, total, nil
 }
 
-// clCut collapses whitespace and cuts a value to changelogCut characters.
+// clCut collapses whitespace and cuts a value to changelogCut characters, the
+// last being "…".
 func clCut(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > changelogCut {
-		return string(r[:changelogCut]) + "…"
-	}
+	s, _ = clCutN(s)
 	return s
+}
+
+// clCutN is clCut that also says whether it cut.
+func clCutN(s string) (string, bool) {
+	return truncRunes(strings.Join(strings.Fields(s), " "), changelogCut)
 }
 
 // issueChangelog is `jira issue changelog KEY`.
@@ -202,14 +206,24 @@ func issueChangelog(args []string) error {
 				"authorId": e.Author.AccountID, "items": items}
 		}
 		err = c.printJSON(list)
+	case len(got) == 0:
+		noResults()
 	default:
+		cuts := 0
+		cell := func(v string) string {
+			s, cutIt := clCutN(v)
+			if cutIt {
+				cuts++
+			}
+			return orDash(s)
+		}
 		for _, e := range got {
 			who := orDefault(e.Author.DisplayName, "unknown")
 			for _, it := range e.Items {
-				fmt.Printf("%s %s: %s %s → %s\n", date(e.Created), who, it.Field,
-					orDash(clCut(it.FromString)), orDash(clCut(it.ToString)))
+				fmt.Printf("%s %s: %s %s → %s\n", date(e.Created), who, it.Field, cell(it.FromString), cell(it.ToString))
 			}
 		}
+		noteCut(cuts)
 	}
 	if err != nil {
 		return err

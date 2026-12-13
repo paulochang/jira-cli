@@ -594,8 +594,14 @@ func TestCreateMetaPaginationAndPaths(t *testing.T) {
 	if len(*reqs) != 2 || (*reqs)[0].Method != "GET" || (*reqs)[0].Path != "/rest/api/2/issue/createmeta/ACM/issuetypes" {
 		t.Fatalf("unexpected requests: %+v", *reqs)
 	}
+	if q := (*reqs)[0].RawQuery; q != "maxResults=50&startAt=0" {
+		t.Fatalf("createmeta types query = %q, want the default page size 50", q)
+	}
 	if _, err := c.CreateMetaFields("ACM", "10100"); err != nil {
 		t.Fatal(err)
+	}
+	if q := (*reqs)[len(*reqs)-2].RawQuery; q != "maxResults=50&startAt=0" {
+		t.Fatalf("createmeta fields query = %q, want the default page size 50", q)
 	}
 	if got := (*reqs)[len(*reqs)-2].Path; got != "/rest/api/2/issue/createmeta/ACM/issuetypes/10100" {
 		t.Fatalf("fields path = %s", got)

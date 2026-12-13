@@ -85,7 +85,7 @@ jira api search remote link
 jira api describe GET /rest/api/2/issue/ACM-1234/remotelink
 ```
 
-`jira api post PATH`, `jira api put PATH` and `jira api delete PATH` change data. Put `--dry-run` on them to see the request (method, path, query, body) without sending anything; the body comes from `--input FILE` or `--input -`. To let Claude Code read freely but ask before any write, allow only the read subcommands in `.claude/settings.json` and never `Bash(jira api:*)`:
+`jira api post PATH`, `jira api put PATH` and `jira api delete PATH` change data. Put `--dry-run` on them to see the request (`would METHOD PATH (N bytes)` and the body, or one JSON line with `--json`) without sending anything; the body comes from `--input FILE` or `--input -`. To let Claude Code read freely but ask before any write, allow only the read subcommands in `.claude/settings.json` and never `Bash(jira api:*)`:
 
 ```
 { "permissions": { "allow": ["Bash(jira api get:*)", "Bash(jira api search:*)", "Bash(jira api describe:*)"] } }
@@ -106,7 +106,7 @@ jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code revi
 jira tempo log --issue ACM-1234 --date 2026-12-10 --hours 4 --comment "Code review" --apply
 ```
 
-The Jira writes work the same way: `jira issue transition ACM-1234 --to Done` prints `would transition ACM-1234: ...` and says `dry run: add --apply to write` on stderr, and `--apply` does it.
+The Jira writes work the same way: `jira issue transition ACM-1234 --to Done` prints `would transition ACM-1234: ...` and says `dry run: add --apply to write` on stderr, and `--apply` does it. The Tempo dry runs say the same on stderr. A write that would change nothing (the issue is already Done, the worklogs are already logged, a worklog is already deleted) prints `nothing to do: ...` on stderr and exits 0. An empty list prints nothing on stdout and `no results` on stderr. `jira issue view` takes several keys and `jira tempo delete` several worklog IDs; a failure on one is reported as `error: KEY: message` and the rest still run.
 
 Check the first output before you run the second. The tool warns, and doesn't refuse, when a day goes over its required hours or falls on a non-working day. It still skips entries that are already logged and asks for `--force` before writing into a period that is no longer open (the dry run only warns about that).
 

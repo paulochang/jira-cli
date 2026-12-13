@@ -145,7 +145,7 @@ var helpNotes = map[string][]string{
 		"JSON: {issues: [...]}, pruned",
 		"Capped: prints \"more: ...\" on stderr",
 	},
-	"issue view":   {"JSON: the issue, pruned, plus commentCount and attachmentCount in the default view"},
+	"issue view":   {"JSON: the issue, pruned, plus commentCount and attachmentCount in the default view; several keys: one array"},
 	"check":        {"Exit 1 after the full report when a configured item fails (board/sprint error or scope, Tempo rejected); a denied permission is only a \"no\""},
 	"issue create": {"JSON: Jira's create response (id, key, self), pruned; without --apply: dryRun, project, type, summary and the resolved values"},
 	"issue fields": {
@@ -215,7 +215,7 @@ var helpNotes = map[string][]string{
 		"JSON fields: dry run: entries, days, skipped, warnings, errors; --apply: created, failed",
 	},
 	"tempo edit":   {"JSON fields: before, after (id, date, start, issue, hours, billable, account, comment); --apply adds updated"},
-	"tempo delete": {"JSON fields: id, date, issue, hours, account, comment; --apply adds deleted"},
+	"tempo delete": {"JSON fields: id, date, issue, hours, account, comment, dryRun; --apply adds deleted instead; several IDs: one array; a missing worklog is {nothingToDo, reason}"},
 
 	"api search": {
 		"Lines: METHOD PATH SUMMARY. JSON fields: method, path, summary, operationId, tags, deprecated",
@@ -223,7 +223,7 @@ var helpNotes = map[string][]string{
 	},
 	"api describe": {"JSON fields: method, path, summary, operationId, tags, deprecated, params, body, wrappedBy, spec"},
 	"api get":      {"Capped: prints \"more: ...\" on stderr"},
-	"api post":     {"Prints the response, or {\"method\",\"path\",\"ok\":true} when it is empty"},
-	"api put":      {"Prints the response, or {\"method\",\"path\",\"ok\":true} when it is empty"},
-	"api delete":   {"Prints the response, or {\"method\",\"path\",\"ok\":true} when it is empty"},
+	"api post":     {"Prints the response, or {\"method\",\"path\",\"ok\":true} when it is empty; --dry-run --json: {dryRun, method, path, body}"},
+	"api put":      {"Prints the response, or {\"method\",\"path\",\"ok\":true} when it is empty; --dry-run --json: {dryRun, method, path, body}"},
+	"api delete":   {"Prints the response, or {\"method\",\"path\",\"ok\":true} when it is empty; --dry-run --json: {dryRun, method, path}"},
 }

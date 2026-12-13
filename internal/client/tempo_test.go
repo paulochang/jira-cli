@@ -79,7 +79,7 @@ func TestSearchWorklogsRequestShapeAndMapping(t *testing.T) {
 		t.Errorf("Jira got %d requests", len(jl.reqs))
 	}
 	r := tl.reqs[0]
-	if r.Method != "POST" || r.Path != "/4/worklogs/search" || r.RawQuery != "limit=1000&offset=0" {
+	if r.Method != "POST" || r.Path != "/4/worklogs/search" || r.RawQuery != "limit=50&offset=0" {
 		t.Errorf("request %s %s?%s", r.Method, r.Path, r.RawQuery)
 	}
 	if got := r.Header.Get("Authorization"); got != "Bearer TEMPO-SECRET" {

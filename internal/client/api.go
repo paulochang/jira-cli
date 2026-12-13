@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -8,6 +9,19 @@ import (
 	"strconv"
 	"strings"
 )
+
+// ErrNoTransition is wrapped by FindTransition when no transition matches.
+var ErrNoTransition = errors.New("no transition")
+
+// IssueNotFound adds the way forward to a 404 on an issue key; Jira's own
+// message stays, since it also says the cause may be a missing permission.
+func IssueNotFound(key string, err error) error {
+	var e *Error
+	if errors.As(err, &e) && e.Status == 404 && e.Service != "tempo" {
+		return fmt.Errorf("issue %s not found; find it with jira issue list --jql ...: %w", key, err)
+	}
+	return err
+}
 
 type Issue struct {
 	Key    string         `json:"key"`
@@ -104,7 +118,8 @@ func (c *Client) GetIssueFields(key string, fields []string) (map[string]any, er
 		q = url.Values{"fields": {strings.Join(fields, ",")}}
 	}
 	var out map[string]any
-	return out, c.Do("GET", "/rest/api/2/issue/"+url.PathEscape(key), q, nil, &out)
+	err := c.Do("GET", "/rest/api/2/issue/"+url.PathEscape(key), q, nil, &out)
+	return out, IssueNotFound(key, err)
 }
 
 type CreateParams struct {
@@ -137,7 +152,7 @@ func (c *Client) CreateIssue(p CreateParams) (map[string]any, error) {
 }
 
 func (c *Client) AddComment(key, body string) error {
-	return c.Do("POST", "/rest/api/2/issue/"+url.PathEscape(key)+"/comment", nil, map[string]string{"body": body}, nil)
+	return IssueNotFound(key, c.Do("POST", "/rest/api/2/issue/"+url.PathEscape(key)+"/comment", nil, map[string]string{"body": body}, nil))
 }
 
 // Assign sets the assignee to accountID; "-1" selects the project's automatic
@@ -147,7 +162,7 @@ func (c *Client) Assign(key, accountID string) error {
 	if accountID != "" {
 		v = accountID
 	}
-	return c.Do("PUT", "/rest/api/2/issue/"+url.PathEscape(key)+"/assignee", nil, map[string]any{"accountId": v}, nil)
+	return IssueNotFound(key, c.Do("PUT", "/rest/api/2/issue/"+url.PathEscape(key)+"/assignee", nil, map[string]any{"accountId": v}, nil))
 }
 
 func (c *Client) Transitions(key string) ([]Transition, error) {
@@ -155,7 +170,7 @@ func (c *Client) Transitions(key string) ([]Transition, error) {
 		Transitions []Transition `json:"transitions"`
 	}
 	err := c.Do("GET", "/rest/api/2/issue/"+url.PathEscape(key)+"/transitions", nil, nil, &out)
-	return out.Transitions, err
+	return out.Transitions, IssueNotFound(key, err)
 }
 
 // FindTransition resolves a transition name or ID (an exact ID wins; names
@@ -177,7 +192,7 @@ func (c *Client) FindTransition(key, nameOrID string) (Transition, error) {
 	}
 	switch len(matches) {
 	case 0:
-		return Transition{}, fmt.Errorf("no transition %q for %s (available: %s)", nameOrID, key, describeTransitions(ts, false))
+		return Transition{}, fmt.Errorf("%w %q for %s (available: %s)", ErrNoTransition, nameOrID, key, describeTransitions(ts, false))
 	case 1:
 		return matches[0], nil
 	}
@@ -187,7 +202,7 @@ func (c *Client) FindTransition(key, nameOrID string) (Transition, error) {
 // DoTransition performs the transition with the given ID.
 func (c *Client) DoTransition(key, id string) error {
 	body := map[string]any{"transition": map[string]string{"id": id}}
-	return c.Do("POST", "/rest/api/2/issue/"+url.PathEscape(key)+"/transitions", nil, body, nil)
+	return IssueNotFound(key, c.Do("POST", "/rest/api/2/issue/"+url.PathEscape(key)+"/transitions", nil, body, nil))
 }
 
 // describeTransitions renders "name (id)" entries; withTo appends the target status.
@@ -275,13 +290,13 @@ func (c *Client) paged(path string, q url.Values, pageSize, limit int) ([]map[st
 
 // CreateMetaTypes lists the issue types creatable in a project (Jira Cloud createmeta).
 func (c *Client) CreateMetaTypes(project string) ([]map[string]any, error) {
-	items, _, err := c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 100, 0)
+	items, _, err := c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes", nil, 50, 0)
 	return items, err
 }
 
 // CreateMetaFields lists the fields (with required flags) for one issue type ID.
 func (c *Client) CreateMetaFields(project, typeID string) ([]map[string]any, error) {
-	items, _, err := c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes/"+url.PathEscape(typeID), nil, 100, 0)
+	items, _, err := c.paged("/rest/api/2/issue/createmeta/"+url.PathEscape(project)+"/issuetypes/"+url.PathEscape(typeID), nil, 50, 0)
 	return items, err
 }
 

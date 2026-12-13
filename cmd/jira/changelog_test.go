@@ -70,7 +70,7 @@ func TestChangelogNewestNPaging(t *testing.T) {
 			t.Errorf("unexpected request %s", c.Path)
 		}
 	}
-	if errOut != "more: showing 3 of 50; --limit N for more, --limit 0 for all\n" {
+	if errOut != "note: 1 values cut to 80 chars; --json shows them whole\nmore: showing 3 of 50; --limit N for more, --limit 0 for all\n" {
 		t.Errorf("stderr = %q", errOut)
 	}
 }
@@ -84,7 +84,7 @@ func TestChangelogAllAndNoHint(t *testing.T) {
 		t.Errorf("not oldest first:\n%s", out)
 	}
 	out, errOut, calls, _ = runAtt(t, clFake(250), "issue", "changelog", "ACM-1", "--limit", "0")
-	if strings.Count(out, "\n") < 249 || errOut != "" || len(calls) != 4 { // probe + 100 + 100 + 50
+	if strings.Count(out, "\n") < 249 || errOut != "note: 35 values cut to 80 chars; --json shows them whole\n" || len(calls) != 4 { // probe + 100 + 100 + 50
 		t.Errorf("stderr %q, calls %d", errOut, len(calls))
 	}
 }
@@ -107,9 +107,9 @@ func TestChangelogFieldFilter(t *testing.T) {
 	if strings.Contains(out, "status") || strings.Count(out, "description") != 2 || strings.Count(out, "assignee") != 7 {
 		t.Errorf("out:\n%s", out)
 	}
-	// nothing matches: nothing printed, no hint
+	// nothing matches: nothing printed, "no results", no more hint
 	out, errOut, _, code = runAtt(t, clFake(5), "issue", "changelog", "ACM-1", "--field", "labels")
-	if code != 0 || out != "" || errOut != "" {
+	if code != 0 || out != "" || errOut != "no results\n" {
 		t.Errorf("code %d, out %q, err %q", code, out, errOut)
 	}
 }
@@ -145,7 +145,7 @@ func TestChangelogSince(t *testing.T) {
 
 func TestChangelogLongValueCut(t *testing.T) {
 	out, _, _, _ := runAtt(t, clFake(7), "issue", "changelog", "ACM-1", "--field", "description")
-	want := "2026-11-07 Ana Lima: description " + strings.Repeat("x", 80) + "… → new"
+	want := "2026-11-07 Ana Lima: description " + strings.Repeat("x", 79) + "… → new"
 	if out != want {
 		t.Errorf("out %q\nwant %q", out, want)
 	}

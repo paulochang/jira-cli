@@ -377,12 +377,12 @@ func TestAPIWriteUsageErrorsSendNothing(t *testing.T) {
 func TestAPIWriteDryRun(t *testing.T) {
 	withStdin(t, `{"a":[1,2]}`)
 	out, _, calls, err := runAPI(t, failOnCall(t), "api", "post", "/rest/api/2/x?z=1", "--input", "-", "--dry-run")
-	want := "POST /rest/api/2/x?z=1\n{\n  \"a\": [\n    1,\n    2\n  ]\n}"
+	want := "would POST /rest/api/2/x?z=1 (11 bytes)\n{\"a\":[1,2]}"
 	if err != nil || len(calls) != 0 || out != want {
 		t.Fatalf("err %v calls %d out %q", err, len(calls), out)
 	}
 	out, _, calls, err = runAPI(t, failOnCall(t), "api", "delete", "/rest/api/2/x/1", "--dry-run")
-	if err != nil || len(calls) != 0 || out != "DELETE /rest/api/2/x/1" {
+	if err != nil || len(calls) != 0 || out != "would DELETE /rest/api/2/x/1" {
 		t.Fatalf("err %v calls %d out %q", err, len(calls), out)
 	}
 }

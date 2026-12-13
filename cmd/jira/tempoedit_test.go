@@ -251,7 +251,7 @@ func TestTempoDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "id: 11\ndate: 2026-10-20\nissue: ACM-1\nhours: 2\naccount: 1000000004\ncomment: first ⏎ line"
+	want := "would delete worklog 11: 2026-10-20 ACM-1 2h first ⏎ line"
 	if out != want {
 		t.Errorf("out:\n%s\nwant:\n%s", out, want)
 	}
@@ -279,8 +279,8 @@ func TestTempoDelete(t *testing.T) {
 
 func TestTempoEditMissingWorklog(t *testing.T) {
 	f := newEditCloud(t)
-	_, err := f.run("tempo", "delete", "999")
-	if err == nil || err.Error() != "tempo: worklog 999 not found" {
+	_, err := f.run("tempo", "edit", "999", "--hours", "1")
+	if err == nil || err.Error() != "worklog 999 not found; list them with jira tempo list" {
 		t.Errorf("err %v", err)
 	}
 }
@@ -299,7 +299,7 @@ func TestTempoEditDeleteUsageErrors(t *testing.T) {
 		{"tempo", "edit", "11", "12", "--hours", "1"},
 		{"tempo", "delete"},
 		{"tempo", "delete", "x1"},
-		{"tempo", "delete", "1", "2"},
+		{"tempo", "delete", "1", "x"},
 	} {
 		_, err := f.run(args...)
 		var b bytes.Buffer

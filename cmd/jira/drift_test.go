@@ -301,6 +301,41 @@ func TestDocsFlagsAreRegistered(t *testing.T) {
 	}
 }
 
+var docSpanRe = regexp.MustCompile("`(jira [^`\n]+)`")
+
+// TestDocsFlagsPerCommand is TestDocsFlagsAreRegistered per command: a
+// `jira <path> ... --flag` span in SKILL.md, a reference file or README.md may
+// only use flags that <path> registers (the global ones every command has
+// included). A span naming no known command is left to TestSkillCoversCommands.
+func TestDocsFlagsPerCommand(t *testing.T) {
+	in := loadInventory(t)
+	var bad []string
+	for _, doc := range append(skillFiles(t), readmeDoc) {
+		for _, m := range docSpanRe.FindAllStringSubmatch(readDoc(t, doc), -1) {
+			words := strings.Fields(m[1])[1:]
+			path := ""
+			switch {
+			case len(words) > 1 && in.usagePath[words[0]+" "+words[1]]:
+				path = words[0] + " " + words[1]
+			case len(words) > 0 && in.usagePath[words[0]]:
+				path = words[0]
+			}
+			if path == "" {
+				continue
+			}
+			for _, f := range flagTokenRe.FindAllString(m[1], -1) {
+				if !slices.Contains(in.leafFlags[path], f[2:]) && !slices.Contains(commonFlags, f[2:]) {
+					bad = append(bad, filepath.Base(doc)+": `"+m[1]+"` uses "+f+", which `jira "+path+"` does not register")
+				}
+			}
+		}
+	}
+	if len(bad) > 0 {
+		sort.Strings(bad)
+		t.Errorf("%d doc spans use a flag their command lacks:\n%s", len(bad), strings.Join(slices.Compact(bad), "\n"))
+	}
+}
+
 // TestSkillCoversCommands prevents the skill (SKILL.md or any reference file)
 // missing a command, or showing `jira ...` examples with a command that does
 // not exist.

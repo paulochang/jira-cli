@@ -118,6 +118,11 @@ func tempoLog(args []string) error {
 		if n := len(p.errors); n > 0 {
 			return fmt.Errorf("%d error(s) in the plan, nothing written", n)
 		}
+		if len(p.resolved) == 0 {
+			fmt.Fprintf(stderr, "nothing to do: %d already logged\n", len(p.skipped))
+		} else {
+			dryRunHint()
+		}
 		return nil
 	}
 	for _, w := range p.warnings {
@@ -436,10 +441,13 @@ func (p *logPlan) printDryRun(c *common) error {
 	for _, w := range p.warnings {
 		fmt.Fprintln(stderr, "warning: "+w)
 	}
-	for _, e := range p.errors {
-		fmt.Fprintln(stderr, "error: "+e)
+	for i, e := range capLines(p.errors) {
+		if i < maxErrLines {
+			e = "error: " + e
+		}
+		fmt.Fprintln(stderr, e)
 	}
-	fmt.Println("account allocation is checked by Tempo at create time")
+	fmt.Fprintln(stderr, "note: account allocation is checked by Tempo at create time")
 	return nil
 }
 
@@ -466,8 +474,7 @@ func newWorklog(worker string, issueID int64, attrKey string, e planEntry) clien
 // apply writes the resolved entries in order and stops at the first failure.
 func (p *logPlan) apply(c *common, cl *client.Client) error {
 	if len(p.resolved) == 0 {
-		return done(c, map[string]any{"created": []int{}},
-			fmt.Sprintf("nothing to log: %d already logged", len(p.skipped)))
+		return nothingToDo(c, fmt.Sprintf("%d already logged", len(p.skipped)))
 	}
 	attrKey := ""
 	for _, e := range p.resolved {

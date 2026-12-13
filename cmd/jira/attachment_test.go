@@ -137,7 +137,7 @@ func TestIssueAttachmentsTable(t *testing.T) {
 	if len(calls) != 1 || calls[0].Path != "/rest/api/2/issue/ACM-1" || calls[0].RawQuery != "fields=attachment" {
 		t.Errorf("calls = %+v", calls)
 	}
-	if errOut != "total: 3 files, 19B; download with jira attachment download --issue ACM-1 (same filters) or by ID\n" {
+	if errOut != "note: 3 files, 19B; download with jira attachment download --issue ACM-1 (same filters) or by ID\n" {
 		t.Errorf("stderr = %q", errOut)
 	}
 }
@@ -168,7 +168,7 @@ func TestIssueAttachmentsFilters(t *testing.T) {
 		if code != 0 || ids(out) != tc.want {
 			t.Errorf("%v: code %d, ids %q, want %q", tc.args, code, ids(out), tc.want)
 		}
-		if tc.want == "" && (out != "" || errOut != "") {
+		if tc.want == "" && (out != "" || errOut != "no results\n") {
 			t.Errorf("%v: nothing matched but printed %q / %q", tc.args, out, errOut)
 		}
 	}
@@ -180,7 +180,7 @@ func TestIssueAttachmentsLimitAndJSON(t *testing.T) {
 		t.Errorf("code %d, out %q", code, out)
 	}
 	if !strings.HasPrefix(errOut, "more: showing 2 of 3; --limit N for more, --limit 0 for all\n") ||
-		!strings.Contains(errOut, "total: 3 files, 19B;") {
+		!strings.Contains(errOut, "note: 3 files, 19B;") {
 		t.Errorf("stderr = %q", errOut)
 	}
 	out, _, _, _ = runAtt(t, attFake(t, threeAtts, nil), "issue", "attachments", "ACM-1", "--limit", "0", "--json")
@@ -472,7 +472,7 @@ func TestDownloadStdout(t *testing.T) {
 	if code != 0 || out != "x,y" { // runCLI trims the captured stdout
 		t.Errorf("code %d, out %q", code, out)
 	}
-	if !strings.Contains(errOut, "saved Page.csv (4B) to stdout") || len(calls) != 2 {
+	if !strings.Contains(errOut, "note: saved Page.csv (4B) to stdout") || len(calls) != 2 {
 		t.Errorf("stderr %q, calls %d", errOut, len(calls))
 	}
 	// a terminal refuses binary data unless --force
