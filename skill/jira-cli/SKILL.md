@@ -28,7 +28,7 @@ When a command fails with `no Jira URL configured`, `no credentials configured`,
 
 An empty list prints nothing on stdout and `no results` on stderr (exit 0; `--json` prints `[]`).
 
-Useful JQL: "my open work" is `assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC`. That includes HR/ADM items such as equipment and certifications; add `AND project = ACM` for engineering work. "Open" is ambiguous in Jira, so state which interpretation you used.
+Useful JQL: "my open work" is `assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC`. That includes HR/ADM items such as equipment and certifications; add `AND project = ACM` for engineering work. "Not done" is `statusCategory != Done`. "Open" is ambiguous in Jira, so state which interpretation you used.
 
 ## Rules for output and the token budget
 
@@ -38,12 +38,12 @@ Useful JQL: "my open work" is `assignee = currentUser() AND resolution = Unresol
 
 ## Write commands: ask first
 
-These change the shared Jira or Tempo data. Run them only when the user explicitly asked for that specific action, and confirm key and value first if there's any doubt. All of them except `login` and the `api` writes are **dry runs unless `--apply` is given**: without it the command does its reads and checks, prints `would ...` lines (`--json` adds `"dryRun":true`), sends nothing, and says `dry run: add --apply to write` on stderr. Run it without `--apply`, show the dry run to the user, and add `--apply` only after a yes. `--apply` needs `--body` on `issue comment` and `--to` on `issue transition`; the listing forms stay reads. A write that would change nothing (already in that status, already logged, worklog already gone) prints `nothing to do: ...` on stderr, sends nothing and exits 0, so a retry is safe.
+These change the shared Jira or Tempo data. Run them only when the user explicitly asked for that specific action, and if the key or values are unclear, confirm them before even the dry run. All of them except `login` and the `api` writes are **dry runs unless `--apply` is given**: without it the command does its reads and checks, prints `would ...` lines (`--json` adds `"dryRun":true`), sends nothing, and says `dry run: add --apply to write` on stderr. Even for a clear request, run it without `--apply`, show the dry run, and add `--apply` only after the user's yes. `--apply` needs `--body` on `issue comment` and `--to` on `issue transition`; the listing forms stay reads. A write that would change nothing (already in that status, already logged, worklog already gone) prints `nothing to do: ...` on stderr, sends nothing and exits 0, so a retry is safe.
 
 - `jira issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]... [--apply]` (`--field`: `references/history-and-fields.md`; an explicit empty `--assignee`, `--description` or `--label` is an error: leave the flag out)
 - `jira issue comment KEY --body B [--apply]` (an explicit empty `--body` is an error; a value starting with `-` must be written `--body=-x`)
 - `jira issue transition KEY --to NAME_OR_ID [--apply]` (an ID always wins; if several transitions share the name, the CLI refuses and lists `name (id -> target)`, so rerun with the ID)
-- `jira issue assign KEY --user USER [--apply]` or `jira issue assign KEY --unassign [--apply]` (not both; `--user ""` is an error, use `--unassign`; `--user=-1` means the project's automatic assignee)
+- `jira issue assign KEY --user USER [--apply]` or `jira issue assign KEY --unassign [--apply]` (not both; USER must match exactly: accountId, email or exact display name, and several candidates are an error listing them, as for `create --assignee`; `--user ""` is an error, use `--unassign`; `--user=-1` means the project's automatic assignee)
 - `jira issue attach KEY FILE [--apply]` (the file is streamed; pipes such as `/dev/stdin` or `<(cmd)` work, upload under that path's base name, and their dry run doesn't read them; use `--` before a file name starting with `-`)
 - `jira tempo log`, `jira tempo edit ID` and `jira tempo delete ID...`, each `[--apply]`: Tempo worklogs; the CLI derives values the user never typed (account, 09:00 start, `fill` hours), so always show the dry run, including its skips and warnings. Once part of a plan has been applied, change an entry with `tempo edit ID`, not by editing the plan and re-applying. Flags, plans and rules: `references/tempo.md`
 - `jira api post PATH [--input FILE|-] [--dry-run]`, `jira api put ...` and `jira api delete PATH [--dry-run]` (any `/rest/` path; JSON body from `--input`, at most 10 MiB. These send when run, so always run with `--dry-run` first, which prints `would METHOD PATH (N bytes)` and the body and sends nothing, show it, and drop `--dry-run` only after a yes. No multipart upload and no `-X`. Find the endpoint with `api search` and `api describe` first)
@@ -60,7 +60,7 @@ Reads are safe to run freely.
 | Command | Purpose |
 |---|---|
 | `jira tempo list [--from D] [--to D] [--user U] [--issue KEY]...` | Tempo worklogs (default: this week, you): ID, DATE, ISSUE, HOURS, ACCOUNT, COMMENT (newlines as ` ⏎ `, cut to 80 chars with a `note:` on stderr; `--json` gives them in full) |
-| `jira tempo day [--from D] [--to D] [--user U]` | Per day: TYPE (or holiday name), REQUIRED, LOGGED, REMAINING hours. Answers "which days still need booking" |
+| `jira tempo day [--from D] [--to D] [--user U]` | This week (Monday to Sunday) unless a range is given. Per day: TYPE (or holiday name), REQUIRED, LOGGED, REMAINING hours. Answers "which days still need booking" |
 
 `jira tempo period` and `jira tempo accounts KEY` are in `references/tempo.md`.
 

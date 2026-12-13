@@ -241,6 +241,11 @@ func tempoParse(name string, args []string, wantPos int, extra func(*flag.FlagSe
 	if wantPos == 0 && len(pos) > 0 {
 		return nil, usageError(name + ": unexpected argument " + pos[0])
 	}
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "user" })
+	if set && strings.TrimSpace(o.user) == "" {
+		return nil, usageError(name + ": --user is empty; leave the flag out for yourself")
+	}
 	o.pos = pos
 	return o, nil
 }

@@ -202,6 +202,9 @@ func TestReleaseTagsAndPackagesOnce(t *testing.T) {
 	if msg := e.git(e.repo, "tag", "-l", "--format=%(contents)", "v0.5.0"); !strings.Contains(msg, "- A change.") || strings.Contains(msg, "Older") {
 		t.Errorf("tag message is not the 0.5.0 changelog section (git strips the heading line as a comment): %q", msg)
 	}
+	if msg := e.git(e.repo, "tag", "-l", "--format=%(contents)", "v0.5.0"); !strings.HasPrefix(msg, "## 0.5.0 (2026-12-12)\n") {
+		t.Errorf("tag message lacks the changelog heading line (git strips it unless the tag is made with --cleanup=verbatim): %q", msg)
+	}
 	if got, want := e.calls(), "args=0.5.0 VERSION=unset\n"; got != want {
 		t.Errorf("package script calls = %q, want %q (one call, version argument, VERSION unset)", got, want)
 	}
