@@ -28,6 +28,7 @@
 - Skill: shorter (SKILL.md under 10 KB, description under 350 bytes), with one rule for the output modes and one list entry for the Tempo writes; the repeated dry-run text and the credential explanations the CLI's errors already give are gone. The packaging script stamps `metadata.version` into the shipped SKILL.md only, drops `.DS_Store` files and refuses a skill whose relative links do not resolve.
 - `-h` or `--help` anywhere on the command line now shows that command's help, even after an unknown flag (`jira issue list --bogus -h` used to fail with exit 2).
 - `scripts/release.sh` checks that the packaging script exists and is executable before it tags, instead of failing after the tag exists.
+- Upgrading from 0.4.1: the Jira writes (`issue create`, `comment --body`, `transition --to`, `assign`, `attach`) are now dry runs until `--apply`, `login --token` is gone (use `--token-stdin`), and several hint lines moved from stdout to stderr; scripts that use them need updating (see the Breaking items). Press Update in the Claude Code section of Jira Setup, then start a new Claude Code session.
 
 ## 0.4.1 (2026-12-11)
 
