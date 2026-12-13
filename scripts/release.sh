@@ -10,6 +10,7 @@
 #     `git fetch origin main --tags`);
 #   - VERSION is a dotted number greater than the highest existing v* tag;
 #   - the tag v$VERSION does not exist yet;
+#   - the packaging script exists and is executable (checked before tagging);
 #   - CHANGELOG.md has a "## $VERSION (YYYY-MM-DD)" heading. The date is set
 #     in the release PR, so the tagged commit already carries it. The script
 #     never edits files: an edit after the clean-tree check would leave a
@@ -127,6 +128,11 @@ heading="$(grep -E "^## ${version//./\\.}( |\$)" CHANGELOG.md | head -n 1 || tru
 if [[ ! "$heading" =~ ^"## $version ("[0-9]{4}-[0-9]{2}-[0-9]{2}")"$ ]]; then
 	die "CHANGELOG.md heading is '$heading'; set the release date, e.g. '## $version ($(date +%Y-%m-%d))', in the release PR"
 fi
+
+# 6. The packaging script exists and can run, so a missing or non-executable
+# one is found before the tag is made, not after.
+[[ -f "$PACKAGE_SCRIPT" ]] || die "the package script $PACKAGE_SCRIPT does not exist"
+[[ -x "$PACKAGE_SCRIPT" ]] || die "the package script $PACKAGE_SCRIPT is not executable (chmod +x it)"
 
 # The version's section: its heading up to the next "## " heading.
 notes="$(awk -v h="$heading" '

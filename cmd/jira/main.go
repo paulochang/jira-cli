@@ -24,7 +24,7 @@ Commands:
   serverinfo                    show server information
   version                       show the CLI version and commit
   issue list --jql Q [--limit N (default 50, 0 = all)] [--fields a,b,c]
-  issue view KEY [--fields a,b,c]
+  issue view KEY... [--fields a,b,c]   (several keys: blocks separated by a blank line, --json an array; one failing key does not stop the rest)
   issue fields --project P [--type T] [--required]   (createmeta: types, or fields of a type)
   issue create --project P --type T --summary S [--description D] [--assignee USER] [--label L]... [--field ID=VALUE]... [--apply]   (dry run unless --apply)
   issue comment KEY [--body B [--apply]] [--limit N (default 20, 0 = all)]   (lists comments without --body; with --body a dry run unless --apply)
@@ -46,13 +46,13 @@ Commands:
   tempo log --issue KEY --date D --hours H|fill [--comment C] [--account A] [--start HH:MM] [--billable H] [--force] [--apply]   (dry run unless --apply)
   tempo log --plan FILE|- [--force] [--apply]   (dry run unless --apply; --plan takes a JSON array or a dry run's --json output)
   tempo edit ID [--hours H] [--comment C] [--account A] [--force] [--apply]   (at least one of --hours, --comment, --account; dry run unless --apply)
-  tempo delete ID [--force] [--apply]   (dry run unless --apply)
+  tempo delete ID... [--force] [--apply]   (one or more worklogs; dry run unless --apply; one failing ID does not stop the rest)
   api search TERMS... [--method M] [--limit N (default 20, 0 = all)]   (find a REST endpoint in the embedded OpenAPI index; offline)
   api describe METHOD PATH   (parameters and body of an endpoint, and the jira command that wraps it; offline)
   api get PATH [--paginate] [--limit N (default 100, 0 = all)] [--max-bytes N (default 64 KB, 0 = all)]   (GET any /rest/ path; pruned JSON, --raw verbatim; --limit needs --paginate)
-  api post PATH [--input FILE|-] [--dry-run]   (POST to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints the request and sends nothing)
-  api put PATH [--input FILE|-] [--dry-run]   (PUT to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints the request and sends nothing)
-  api delete PATH [--dry-run]   (DELETE any /rest/ path; a WRITE; --dry-run prints the request and sends nothing; an empty answer prints {"method","path","ok":true})
+  api post PATH [--input FILE|-] [--dry-run]   (POST to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints "would METHOD PATH" and sends nothing)
+  api put PATH [--input FILE|-] [--dry-run]   (PUT to any /rest/ path with an optional JSON body; a WRITE; --dry-run prints "would METHOD PATH" and sends nothing)
+  api delete PATH [--dry-run]   (DELETE any /rest/ path; a WRITE; --dry-run prints "would METHOD PATH" and sends nothing; an empty answer prints {"method","path","ok":true})
 
 USER is me, an accountId, an email or a display name; reads accept a single partial name, writes (issue create --assignee, issue assign --user) need it exact; ambiguous is an error listing the candidates.
 All commands accept --json (pruned; check's is never pruned), --raw (JSON without pruning), --insecure and --ca-file.
@@ -127,6 +127,9 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 		if err == nil {
 			err = fs.Parse(args)
 		}
+		if err != nil && !errors.Is(err, flag.ErrHelp) && asksHelp(args) {
+			err = flag.ErrHelp // -h anywhere wins over an earlier flag error
+		}
 		if err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				fs.SetOutput(os.Stdout) // requested help goes to stdout (read at call time, so tests can capture it)
@@ -152,6 +155,19 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 		}
 	}
 	return pos, nil
+}
+
+// asksHelp reports whether args (up to a "--" terminator) hold a help flag.
+func asksHelp(args []string) bool {
+	for _, a := range args {
+		switch a {
+		case "--":
+			return false
+		case "-h", "-help", "--help":
+			return true
+		}
+	}
+	return false
 }
 
 // terminated reports whether consumed (the arguments fs.Parse used up) ended
@@ -262,6 +278,8 @@ func exitCode(err error, w io.Writer) int {
 	case errors.As(err, &fe):
 		fmt.Fprintf(w, "error: %v\nrun 'jira %s -h' for flags\n", err, fe.cmd)
 		return 2
+	case errors.As(err, new(batchFailed)):
+		return 1 // each failure was reported as it happened
 	default:
 		fmt.Fprintf(w, "error: %v\n", err)
 		return 1
@@ -436,6 +454,43 @@ func applyFlag(fs *flag.FlagSet, apply *bool) {
 	fs.BoolVar(apply, "apply", false, "send the write (default: dry run, nothing is sent)")
 }
 
+// batchFailed is returned after a batch command has reported each failure on
+// stderr itself: exit 1 without a second message.
+type batchFailed struct{ n int }
+
+func (b batchFailed) Error() string { return fmt.Sprintf("%d failed", b.n) }
+
+// noResults is the status line for an empty list; stdout stays empty.
+func noResults() { fmt.Fprintln(stderr, "no results") }
+
+// nothingToDoView is the JSON form of "nothing to do", used by every command.
+func nothingToDoView(reason string) map[string]any {
+	return map[string]any{"nothingToDo": true, "reason": reason}
+}
+
+// nothingToDo reports a write that would change nothing: the reason on
+// stderr, and with --json the one-line object on stdout. Nothing is sent.
+func nothingToDo(c *common, reason string) error {
+	fmt.Fprintln(stderr, "nothing to do: "+reason)
+	if c.json {
+		s, err := encodeJSON(nothingToDoView(reason))
+		if err != nil {
+			return err
+		}
+		fmt.Println(s)
+	}
+	return nil
+}
+
+// batchError reports one failed item of a batch on stderr.
+func batchError(id string, err error) {
+	if strings.Contains(err.Error(), id) { // the message already names it
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return
+	}
+	fmt.Fprintf(stderr, "error: %s: %v\n", id, err)
+}
+
 // dryRun reports what a write would do instead of doing it: the compact JSON
 // object (v plus "dryRun":true) or the text lines, then a hint on stderr.
 func dryRun(c *common, v map[string]any, lines ...string) error {
@@ -451,9 +506,12 @@ func dryRun(c *common, v map[string]any, lines ...string) error {
 			fmt.Println(l)
 		}
 	}
-	fmt.Fprintln(stderr, "dry run: add --apply to write")
+	dryRunHint()
 	return nil
 }
+
+// dryRunHint ends a dry run on stderr.
+func dryRunHint() { fmt.Fprintln(stderr, "dry run: add --apply to write") }
 
 // done reports success for commands that don't print Jira's response.
 func done(c *common, v any, msg string) error {
@@ -467,4 +525,17 @@ func done(c *common, v any, msg string) error {
 	}
 	fmt.Println(msg)
 	return nil
+}
+
+// maxErrLines is how many lines of a failure list are shown.
+const maxErrLines = 5
+
+// capLines keeps the first maxErrLines lines and replaces the rest with
+// "+N more".
+func capLines(lines []string) []string {
+	if len(lines) <= maxErrLines {
+		return lines
+	}
+	out := append([]string(nil), lines[:maxErrLines]...)
+	return append(out, fmt.Sprintf("+%d more", len(lines)-maxErrLines))
 }

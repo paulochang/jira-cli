@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -145,8 +146,8 @@ func issueView(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := needArgs(pos, 1, "issue view KEY"); err != nil {
-		return err
+	if len(pos) == 0 {
+		return usageError("expected issue view KEY...")
 	}
 	cl, err := c.client()
 	if err != nil {
@@ -157,9 +158,42 @@ func issueView(args []string) error {
 	if !custom && !c.raw {
 		fields = []string{"summary", "issuetype", "status", "priority", "assignee", "reporter", "updated", "labels", "parent", "subtasks", "issuelinks", "description", "comment", "attachment"}
 	}
-	m, err := cl.GetIssueFields(pos[0], fields)
+	// A failure on one key is reported and the rest still run. Text blocks are
+	// separated by a blank line; JSON is the object for one key, an array for
+	// several.
+	var objs []any
+	printed, failed := false, 0
+	for _, key := range pos {
+		m, err := viewIssue(cl, c, key, fields, custom, len(pos) > 1 && c.json, &printed)
+		if err != nil {
+			if len(pos) == 1 {
+				return err
+			}
+			batchError(key, err)
+			failed++
+			continue
+		}
+		if m != nil {
+			objs = append(objs, m)
+		}
+	}
+	if c.json && len(pos) > 1 {
+		if err := c.printJSON(append([]any{}, objs...)); err != nil {
+			return err
+		}
+	}
+	if failed > 0 {
+		return batchFailed{failed}
+	}
+	return nil
+}
+
+// viewIssue fetches one issue and prints it. With collect set (several keys in
+// JSON) it returns the object instead of printing it.
+func viewIssue(cl *client.Client, c *common, key string, fields []string, custom, collect bool, printed *bool) (map[string]any, error) {
+	m, err := cl.GetIssueFields(key, fields)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// Default view: keep only the counts of comments and attachments, so the
 	// bodies are neither printed nor sent through the mention lookup.
@@ -177,8 +211,15 @@ func issueView(args []string) error {
 		if attachmentCount > 0 {
 			m["attachmentCount"] = attachmentCount
 		}
-		return c.printJSON(m)
+		if collect {
+			return m, nil
+		}
+		return nil, c.printJSON(m)
 	}
+	if *printed {
+		fmt.Println() // blocks are separated by a blank line
+	}
+	*printed = true
 	f := func(path ...string) string { return str(m, append([]string{"fields"}, path...)...) }
 	row := func(k, v string) {
 		if v != "" {
@@ -211,7 +252,7 @@ func issueView(args []string) error {
 			}
 			row(name, v)
 		}
-		return nil
+		return nil, nil
 	}
 	row("Summary", f("summary"))
 	row("Type", f("issuetype", "name"))
@@ -235,13 +276,13 @@ func issueView(args []string) error {
 		}
 	}
 	if commentCount > 0 || attachmentCount > 0 {
-		fmt.Printf("comments: %d, attachments: %d (jira issue comment %s, jira issue attachments %s)\n",
-			commentCount, attachmentCount, pos[0], pos[0])
+		fmt.Fprintf(stderr, "note: comments: %d, attachments: %d (jira issue comment %s, jira issue attachments %s)\n",
+			commentCount, attachmentCount, key, key)
 	}
 	if d, _ := get(m, "fields", "description").(string); d != "" {
 		fmt.Printf("\n%s\n", compactWiki(d))
 	}
-	return nil
+	return nil, nil
 }
 
 // takeCounts removes the comment and attachment fields from an issue and
@@ -540,7 +581,7 @@ func issueComment(args []string) error {
 	q := url.Values{"orderBy": {"-created"}}
 	res, err := cl.PagesRaw("/rest/api/2/issue/"+url.PathEscape(pos[0])+"/comment", q, *limit)
 	if err != nil {
-		return err
+		return client.IssueNotFound(pos[0], err)
 	}
 	var list []any
 	if res.Paged {
@@ -559,6 +600,8 @@ func issueComment(args []string) error {
 		if err := c.printJSON(list); err != nil {
 			return err
 		}
+	} else if len(list) == 0 {
+		noResults()
 	} else {
 		for _, e := range entries(list) {
 			for i, l := range strings.Split(e, "\n") {
@@ -604,6 +647,11 @@ func issueTransition(args []string) error {
 	if toSet {
 		t, err := cl.FindTransition(pos[0], *to)
 		if err != nil {
+			if errors.Is(err, client.ErrNoTransition) { // already there is nothing to do
+				if _, status, serr := issueBrief(cl, pos[0]); serr == nil && strings.EqualFold(status, *to) {
+					return nothingToDo(c, fmt.Sprintf("%s is already %s", pos[0], status))
+				}
+			}
 			return err
 		}
 		if !apply {

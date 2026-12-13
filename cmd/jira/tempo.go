@@ -128,23 +128,40 @@ func hoursOf(sec int) float64 { return float64(sec) / 3600 }
 
 // commentCell makes a worklog comment fit one table cell: line breaks become
 // " ⏎ ", tabs (which would break the TSV) become spaces, and it is cut to 80
-// runes. Not str(): that collapses the newlines this converts.
+// runes, the last being "…". Not str(): that collapses the newlines this converts.
 func commentCell(s string) string {
-	s = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", " ").Replace(s)
-	s = strings.ReplaceAll(s, "\n", " ⏎ ")
-	return truncRunes(s, 80)
+	s, _ = commentCellCut(s)
+	return s
 }
 
-// truncRunes keeps at most n runes, adding "..." when it cut anything.
-func truncRunes(s string, n int) string {
+// commentCellCut is commentCell that also says whether it cut the comment.
+func commentCellCut(s string) (string, bool) {
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", " ").Replace(s)
+	s = strings.ReplaceAll(s, "\n", " ⏎ ")
+	return truncRunes(s, cutWidth)
+}
+
+// cutWidth is the longest value a text view shows, "…" included.
+const cutWidth = 80
+
+// truncRunes keeps at most n runes; when it has to cut, the last of the n is
+// "…". The bool says whether it cut.
+func truncRunes(s string, n int) (string, bool) {
 	i := 0
 	for pos := range s {
-		if i == n {
-			return s[:pos] + "..."
+		if i == n-1 && len([]rune(s)) > n {
+			return s[:pos] + "…", true
 		}
 		i++
 	}
-	return s
+	return s, false
+}
+
+// noteCut says once, on stderr, how many values a text view cut.
+func noteCut(n int) {
+	if n > 0 {
+		fmt.Fprintf(stderr, "note: %d values cut to %d chars; --json shows them whole\n", n, cutWidth)
+	}
 }
 
 // startOf is a worklog's start as "2026-10-01 09:00".
@@ -293,10 +310,16 @@ func tempoList(args []string) error {
 		return o.c.printJSON(out)
 	}
 	rows := make([][]string, len(ws))
+	cuts := 0
 	for i, w := range ws {
-		rows[i] = []string{strconv.Itoa(w.ID), w.StartDate, w.Issue.Key, hoursText(w.Seconds), w.Account, commentCell(w.Comment)}
+		cm, cutIt := commentCellCut(w.Comment)
+		if cutIt {
+			cuts++
+		}
+		rows[i] = []string{strconv.Itoa(w.ID), w.StartDate, w.Issue.Key, hoursText(w.Seconds), w.Account, cm}
 	}
 	table([]string{"ID", "DATE", "ISSUE", "HOURS", "ACCOUNT", "COMMENT"}, rows)
+	noteCut(cuts)
 	return nil
 }
 
@@ -479,7 +502,7 @@ func tempoAccounts(args []string) error {
 		}
 	}
 	if hidden > 0 {
-		fmt.Fprintf(stderr, "%d non-OPEN accounts hidden (--all lists them)\n", hidden)
+		fmt.Fprintf(stderr, "more: %d non-OPEN accounts, --all\n", hidden)
 	}
 	if o.c.json {
 		return o.c.printJSON(out)

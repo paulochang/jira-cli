@@ -418,7 +418,7 @@ func TestTempoListTable(t *testing.T) {
 		"1\t2026-10-01\tACM-1\t8\t1000000004\tcrlf one ⏎ two",
 		"2\t2026-10-02\tACM-2\t1.5\t1000000004\tlf one ⏎ two",
 		"3\t2026-10-03\tACM-3\t0.25\t\ttab here **ACM-3** bold",
-		"4\t2026-10-04\tACM-1\t1\tX\t" + strings.Repeat("é", 80) + "...",
+		"4\t2026-10-04\tACM-1\t1\tX\t" + strings.Repeat("é", 79) + "…",
 		"5\t2026-10-05\tACM-2\t1\tX\t" + strings.Repeat("é", 80),
 	}, "\n")
 	if out != want {
@@ -448,11 +448,11 @@ func TestTempoCommentHelpers(t *testing.T) {
 			t.Errorf("commentCell(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
-	if got := truncRunes("日本語日本語", 3); got != "日本語..." {
-		t.Errorf("truncRunes = %q", got)
+	if got, cut := truncRunes("日本語日本語", 3); got != "日本…" || !cut {
+		t.Errorf("truncRunes = %q %v", got, cut)
 	}
-	if got := truncRunes("日本語", 3); got != "日本語" {
-		t.Errorf("truncRunes exact = %q", got)
+	if got, cut := truncRunes("日本語", 3); got != "日本語" || cut {
+		t.Errorf("truncRunes exact = %q %v", got, cut)
 	}
 	if hoursText(28800) != "8" || hoursText(5400) != "1.5" || hoursText(900) != "0.25" || hoursText(-3600) != "-1" {
 		t.Error("hoursText")
@@ -504,7 +504,7 @@ func TestTempoListEmptyAndUnknownIssue(t *testing.T) {
 		t.Errorf("work attribute lookup for no worklog")
 	}
 	out, err = f.run("tempo", "list")
-	if err != nil || out != "ID\tDATE\tISSUE\tHOURS\tACCOUNT\tCOMMENT" {
+	if err != nil || out != "" {
 		t.Errorf("table: %q %v", out, err)
 	}
 	// an issue Jira doesn't return (no permission) shows as #id
@@ -538,7 +538,7 @@ func TestTempoListIssueFilter(t *testing.T) {
 	if got := s[0].json(t); !reflect.DeepEqual(got, want) {
 		t.Errorf("body %v want %v", got, want)
 	}
-	if q := s[0].RawQuery; q != "limit=1000&offset=0" {
+	if q := s[0].RawQuery; q != "limit=50&offset=0" {
 		t.Errorf("query %q", q)
 	}
 }
@@ -780,7 +780,7 @@ func TestTempoAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if errb.String() != "1 non-OPEN accounts hidden (--all lists them)\n" {
+	if errb.String() != "more: 1 non-OPEN accounts, --all\n" {
 		t.Errorf("hint %q", errb.String())
 	}
 	want := "KEY\tNAME\tDEFAULT\tLAST\n1000000004\tName of 1000000004\t\tyes\nACC-D\tName of ACC-D\tyes\t\nACC-F\tName of ACC-F"

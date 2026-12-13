@@ -435,6 +435,7 @@ func TestIssueViewCommentAttachmentLine(t *testing.T) {
 	body := `{"key":"ACM-5","fields":{"summary":"S","description":"Desc",
 		"comment":{"comments":[{"body":"SECRET BODY","author":{"displayName":"A"}}],"maxResults":1,"startAt":0,"total":7},
 		"attachment":[{"id":"1","filename":"a.txt"},{"id":"2","filename":"b.txt"}]}}`
+	errb := captureStderr(t)
 	out, calls, err := runCLI(t, okJSON(body), "issue", "view", "ACM-5")
 	if err != nil {
 		t.Fatal(err)
@@ -445,9 +446,9 @@ func TestIssueViewCommentAttachmentLine(t *testing.T) {
 		}
 	}
 	// total (7) wins over the one embedded comment
-	want := "comments: 7, attachments: 2 (jira issue comment ACM-5, jira issue attachments ACM-5)\n\nDesc"
-	if !strings.Contains(out, want) || strings.Contains(out, "SECRET BODY") {
-		t.Errorf("view:\n%q", out)
+	want := "note: comments: 7, attachments: 2 (jira issue comment ACM-5, jira issue attachments ACM-5)\n"
+	if errb.String() != want || out != "Key: ACM-5\nSummary: S\n\nDesc" || strings.Contains(out, "SECRET BODY") {
+		t.Errorf("view:\n%q\nstderr %q", out, errb.String())
 	}
 	// absent when both counts are zero
 	out, _, err = runCLI(t, okJSON(`{"key":"ACM-5","fields":{"summary":"S","comment":{"comments":[],"total":0},"attachment":[]}}`), "issue", "view", "ACM-5")

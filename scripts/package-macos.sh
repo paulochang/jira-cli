@@ -57,6 +57,40 @@ if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
 	exit 2
 fi
 
+# The shipped skill must not link a file that is missing. Every relative
+# markdown link (resolved from the file that holds it) and every
+# references/NAME.md path (from the skill root) has to exist. Runs before
+# anything is built.
+check_skill_links() { # $1 = the skill directory
+	local src="$1" bad=0 f t
+	while IFS= read -r f; do
+		while IFS= read -r t; do
+			t="${t%%#*}"
+			case "$t" in "" | http://* | https://* | mailto:* | /*) continue ;; esac
+			[[ -e "$(dirname "$f")/$t" ]] || { echo "error: $f links $t, which does not exist" >&2; bad=1; }
+		done < <(grep -oE '\]\([^)[:space:]]+\)' "$f" | sed -E 's/^\]\(//; s/\)$//' || true)
+		while IFS= read -r t; do
+			[[ -e "$src/$t" ]] || { echo "error: $f names $t, which does not exist" >&2; bad=1; }
+		done < <(grep -oE 'references/[A-Za-z0-9_.-]+\.md' "$f" | sort -u || true)
+	done < <(find "$src" -name '*.md')
+	return "$bad"
+}
+check_skill_links skill/jira-cli || exit 1
+
+# stamp_skill_version adds metadata.version to the frontmatter of the SHIPPED
+# copy of SKILL.md, so the skill carries the release version. The copy in the
+# repository has none (the VERSION file is the one place that names it).
+stamp_skill_version() { # $1 = SKILL.md of the copy
+	local tmp="$1.tmp"
+	awk -v v="$VERSION" '
+		NR == 1 && $0 != "---" { bad = "no frontmatter"; exit 1 }
+		/^---$/ { n++; if (n == 2) { print "metadata:"; print "  version: \"" v "\"" } }
+		/^metadata:/ && n == 1 { bad = "the repository copy already has metadata"; exit 1 }
+		{ print }
+		END { if (bad != "") { print "error: SKILL.md: " bad > "/dev/stderr"; exit 1 } if (n < 2) { print "error: SKILL.md: frontmatter is not closed" > "/dev/stderr"; exit 1 } }
+	' "$1" >"$tmp" && mv "$tmp" "$1"
+}
+
 TEAM_ID="${TEAM_ID-}"
 identity() { # $1 = policy flag ("-p codesigning" or ""), $2 = name prefix
 	# Prints the SHA-1 of the first valid identity whose name starts with $2
@@ -129,6 +163,8 @@ MKT="$BUILD/root/usr/local/share/jira-cli/claude-plugin"
 PLUGIN="$MKT/plugins/jira-cli"
 mkdir -p "$MKT/.claude-plugin" "$PLUGIN/.claude-plugin" "$PLUGIN/skills/jira-cli"
 cp -R skill/jira-cli/. "$PLUGIN/skills/jira-cli/" # SKILL.md plus references/
+find "$PLUGIN/skills/jira-cli" -name .DS_Store -delete
+stamp_skill_version "$PLUGIN/skills/jira-cli/SKILL.md"
 DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on Jira Cloud (example.atlassian.net)."
 cat >"$MKT/.claude-plugin/marketplace.json" <<EOF
 {
