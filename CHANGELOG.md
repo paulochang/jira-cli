@@ -1,7 +1,10 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-13)
 
+- `scripts/release.sh` tags with `--cleanup=verbatim`, so the `## X.Y.Z (date)` heading survives in the tag message.
+- Breaking (small): an explicitly empty or blank `--user` on `tempo list`, `day`, `period` and `accounts` is now a usage error (exit 2, nothing sent) instead of meaning you; leave the flag out for yourself.
+- Skill: how to list a sprint's issues, the dry-run rule without the "if in doubt" ambiguity, `tempo day`'s default range, the `issue changelog` `more:` line, exact user matching for `issue assign`, the default account of `tempo log`, `attachment download --dir` must exist, and `statusCategory != Done` for "not done".
 - Breaking: `issue create`, `issue comment --body`, `issue transition --to`, `issue assign` and `issue attach` are now dry runs and need `--apply` to write, like the Tempo writes. A dry run does the reads and checks, prints `would ...` (or `"dryRun":true` with `--json`) and says `dry run: add --apply to write` on stderr.
 - Breaking: a flag value that starts with `-` needs the `=` form, e.g. `--assignee=-1` or `--body=-x`; `--body --json` and `--assignee -1` are usage errors (exit 2, nothing sent). A lone `-` (stdin or stdout) is still a value.
 - Breaking: `login --token` and `--tempo-token` are gone, so a token never shows in the process list. Use `--token-stdin` or `--tempo-token-stdin`, or the prompt.

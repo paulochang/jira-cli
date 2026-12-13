@@ -150,7 +150,8 @@ if ((DRY)); then
 	exit 0
 fi
 
-git tag -a "$tag" -m "$notes"
+# --cleanup=verbatim keeps the "## X.Y.Z (date)" heading, which git would strip as a comment.
+git tag -a --cleanup=verbatim "$tag" -m "$notes"
 echo "==> tagged $tag"
 env -u VERSION "$PACKAGE_SCRIPT" "$version" || {
 	echo "error: packaging failed; the tag $tag exists locally (remove it with: git tag -d $tag)" >&2

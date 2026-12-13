@@ -306,12 +306,17 @@ type usageErrorCase struct {
 	args []string
 }
 
-// emptyWrite lists the write flags that reject an explicit empty value.
+// emptyWrite lists the flags (writes, and --user of the Tempo reads) that
+// reject an explicit empty value.
 var emptyWrite = map[string][]string{
-	"issue comment":    {"--body"},
-	"issue transition": {"--to"},
-	"issue assign":     {"--user"},
-	"issue create":     {"--assignee", "--description", "--label"},
+	"issue comment":    {"body"},
+	"issue transition": {"to"},
+	"issue assign":     {"user"},
+	"issue create":     {"assignee", "description", "label"},
+	"tempo list":       {"user"},
+	"tempo day":        {"user"},
+	"tempo period":     {"user"},
+	"tempo accounts":   {"user"},
 }
 
 // badValue is a value of the wrong type for a flag, by the placeholder -h shows.
