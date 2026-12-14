@@ -3,7 +3,8 @@
 # binary in a .pkg that installs /usr/local/bin/jira and /Applications/Jira
 # Setup.app (macos/JiraSetup.swift: enter email and API tokens, check them, save them; install
 # the Claude Code plugin), opened after a double-click install
-# (macos/scripts/postinstall), plus the jira-cli skill as a Claude Code plugin
+# (macos/scripts/postinstall, which also moves the app back into place when
+# Installer put it in "Jira Setup.localized" next to an older bundle id), plus the jira-cli skill as a Claude Code plugin
 # in /usr/local/share/jira-cli/claude-plugin. The .pkg is wrapped in a .dmg.
 # The plugin and the bare skill also come out as jira-cli-VERSION.plugin and
 # jira-cli-skill-VERSION.zip, for a manual upload to the Claude app.

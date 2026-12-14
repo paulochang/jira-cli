@@ -2,6 +2,7 @@
 
 ## 0.5.2 (unreleased)
 
+- Installing over a Jira Setup with the old bundle id (`biz.netcentric.jira-cli.setup`) no longer leaves the old app in place: macOS Installer put the new one in `/Applications/Jira Setup.localized/`, and the old app, which looks for the old plugin marketplace, was the one that opened. The installer now moves the new app into place and removes those folders.
 - The skill's `description` is quoted in the frontmatter. Unquoted, its `Tempo Cloud: ` made the YAML invalid (`mapping values are not allowed in this context`).
 
 ## 0.5.1 (2026-12-14)
