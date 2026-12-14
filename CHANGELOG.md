@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.1 (unreleased)
+## 0.5.1 (2026-12-14)
 
 - Jira Setup has its own app icon: a terminal window with a blue J (`macos/AppIcon.svg`, built into `macos/AppIcon.icns` by `scripts/make-icon.sh`).
 
