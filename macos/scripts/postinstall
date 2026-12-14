@@ -1,10 +1,49 @@
 #!/bin/sh
-# Open Jira Setup for the logged-in user after a double-click install. Skipped
-# for command-line installs (`sudo installer`, MDM) and when nobody is logged
-# in. Always exits 0: a failing postinstall would mark the install as failed.
+# Runs after the payload is installed. $2 is the install location ("/"). Always
+# exits 0: a failing postinstall would mark the install as failed.
+name="Jira Setup"
+suffix=".jira-cli.setup" # the end of every Jira Setup bundle id (PKG_ID.setup)
+apps="${2%/}/Applications"
+app="$apps/$name.app"
+
+# 1. Put Jira Setup at /Applications/Jira Setup.app. When that path holds a Jira
+# Setup with another bundle id (earlier builds used biz.netcentric.jira-cli.setup),
+# Installer does not replace it: it installs the new app as "Jira Setup.localized/
+# Jira Setup.app" (then "Jira Setup-1.localized", ...), so the old app stays and is
+# the one that opens. Installer picks that folder before any script runs, so a
+# preinstall cannot prevent it. Move the newest copy into place, then delete the
+# leftover folders. Only apps whose bundle id ends in $suffix are touched.
+bundle_id() { plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null; }
+ours() { case "$(bundle_id "$1")" in *"$suffix") return 0 ;; esac; return 1; }
+
+newest=
+for d in "$apps/$name"*.localized; do
+	[ -d "$d" ] && ours "$d/$name.app" || continue
+	if [ -z "$newest" ] || [ "$d" -nt "$newest" ]; then newest=$d; fi
+done
+open_app=$app
+if [ -n "$newest" ]; then
+	if [ ! -e "$app" ] || { ours "$app" && [ "$(bundle_id "$app")" != "$(bundle_id "$newest/$name.app")" ]; }; then
+		rm -rf "$app" && mv "$newest/$name.app" "$app"
+	fi
+	if ours "$app"; then
+		for d in "$apps/$name"*.localized; do
+			[ -d "$d" ] || continue
+			# Only a folder that holds nothing but Installer's .localized marker and our app.
+			[ -z "$(ls -A "$d" | grep -v -x -e .localized -e "$name.app")" ] || continue
+			[ ! -e "$d/$name.app" ] || ours "$d/$name.app" || continue
+			rm -rf "$d"
+		done
+	else
+		open_app="$newest/$name.app" # another app owns the name: leave it, open ours
+	fi
+fi
+
+# 2. Open Jira Setup for the logged-in user after a double-click install. Skipped
+# for command-line installs (`sudo installer`, MDM) and when nobody is logged in.
 [ -n "$COMMAND_LINE_INSTALL" ] && exit 0
 user=$(stat -f%Su /dev/console)
 if [ -n "$user" ] && [ "$user" != root ]; then
-	launchctl asuser "$(id -u "$user")" sudo -u "$user" open "/Applications/Jira Setup.app" || true
+	launchctl asuser "$(id -u "$user")" sudo -u "$user" open "$open_app" || true
 fi
 exit 0
