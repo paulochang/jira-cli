@@ -1,6 +1,6 @@
 ---
 name: jira-cli
-description: Use the `jira` CLI for Jira Cloud and Tempo Cloud: issues (ticket keys like ACM-1234, JQL), comments, transitions, list or download attachments, changelog, boards, sprints, fields; Tempo worklogs, timesheets, booking or logging time, remaining hours, approval period, accounts.
+description: "Use the `jira` CLI for Jira Cloud and Tempo Cloud: issues (ticket keys like ACM-1234, JQL), comments, transitions, list or download attachments, changelog, boards, sprints, fields; Tempo worklogs, timesheets, booking or logging time, remaining hours, approval period, accounts."
 ---
 
 # jira CLI (Jira Cloud REST v2 + Tempo Cloud)
