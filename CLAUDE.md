@@ -24,7 +24,7 @@ go build ./...                      # compile everything
 go vet ./... && gofmt -l .          # lint (gofmt -l must print nothing)
 go test ./...                       # all tests, fully offline
 go test ./cmd/jira -run TestIssueTransition -v   # a single test / group
-go install ./cmd/jira               # install the global binary to ~/go/bin/jira
+go run ./cmd/jira …                 # try a code change; never `go install` (jira is installed only through the .pkg, see below)
 scripts/make-icon.sh              # after editing macos/AppIcon.svg: regenerate macos/AppIcon.icns (needs rsvg-convert from Homebrew), then commit both
 scripts/update-apispec.sh         # refresh the embedded OpenAPI index (network: public Atlassian downloads), then commit internal/apispec/index.json.gz
 claude plugin update jira-cli@jira-cli-marketplace --scope user   # after installing a newer .pkg: load its skill (needs a higher VERSION)
@@ -38,7 +38,7 @@ scripts/release.sh [--dry-run]      # on a clean main equal to origin/main: chec
 - Set the date in the release PR (`## X.Y.Z (YYYY-MM-DD)`); `release.sh` refuses an `(unreleased)` heading and never edits files.
 - After the merge, on main: `scripts/release.sh --dry-run`, then `scripts/release.sh` (with `TEAM_ID` and `NOTARY_PROFILE`), then `git push origin vX.Y.Z`, upload the `.dmg` and paste the section into the release page. `RELEASE_ALLOW_BRANCH=1` and `PACKAGE_SCRIPT` exist for testing the script only.
 
-- On this machine `~/go/bin` comes before `/usr/local/bin` on `PATH`, so bare `jira` is the `go install` binary, not the `.pkg`'s. After changing code run `go install ./cmd/jira` first, or use `go run ./cmd/jira …`.
+- `jira` and its Claude Code plugin are installed only through the `.pkg` and Jira Setup (`/usr/local/bin/jira`, plugin from `/usr/local/share/jira-cli/claude-plugin`). Never `go install ./cmd/jira`: `~/go/bin` comes before `/usr/local/bin` on `PATH`, so that binary would shadow the installed one. Bare `jira` is the installed release; try unreleased code with `go run ./cmd/jira …`.
 - Against the real site the CLI needs `JIRA_URL` (the site), `JIRA_EMAIL` and `JIRA_TOKEN` (an Atlassian API token), plus `TEMPO_TOKEN` for `tempo`, from the environment however the machine provides secrets, or the login saved by `jira login` (keychain), which is what the shipped skill relies on. Optional: `JIRA_API_URL` (the gateway `https://api.atlassian.com/ex/jira/<cloudId>`, skips the per-run route lookup), `TEMPO_URL`, `JIRA_CONFIG`, `JIRA_CA_FILE`, `JIRA_INSECURE`. The CLI never reads a dotenv file itself.
 - Flags, limits and output modes are documented in the skill. Note that `--json`/`--raw` output is a single line that `head` won't trim; prefer `--fields` to `--raw`.
 

@@ -136,8 +136,10 @@ You need Go (the version in `go.mod`). The code uses only Go's standard library.
 go build ./...             # compile
 go vet ./... && gofmt -l . # lint; gofmt should print nothing
 go test ./...              # all tests, fully offline
-go install ./cmd/jira      # installs the binary to ~/go/bin/jira
+go run ./cmd/jira me       # try your change without installing it
 ```
+
+Install `jira` only from the `.pkg` (see above), not with `go install`: a copy in `~/go/bin` usually comes first on `PATH` and hides the installed one.
 
 The tests never contact a real Jira. They use local fake servers, and any new test should do the same.
 
