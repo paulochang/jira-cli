@@ -162,6 +162,6 @@ cat <<EOT
 
 Next steps:
   git push origin $tag
-  upload dist/jira-$version.dmg to the jira-cli release page in Confluence
-  paste the $version section of CHANGELOG.md there
+  awk '/^## $version /{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md |
+    gh release create $tag dist/jira-$version.dmg --verify-tag --title "jira $version" --notes-file -
 EOT
