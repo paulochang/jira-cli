@@ -27,8 +27,11 @@ func normalizedSite(_ raw: String) -> String? {
 @main struct JiraSetup: App {
     @NSApplicationDelegateAdaptor(QuitOnClose.self) var delegate
     var body: some Scene {
-        Window("Jira Setup", id: "setup") { Setup().frame(width: 520, height: 700) }
-            .windowResizability(.contentSize).windowStyle(.hiddenTitleBar)
+        // Tall enough for the site, token, Tempo and plugin sections without scrolling;
+        // resizable beyond that minimum.
+        Window("Jira Setup", id: "setup") { Setup().frame(minWidth: 560, minHeight: 760) }
+            .defaultSize(width: 560, height: 760)
+            .windowResizability(.contentMinSize).windowStyle(.hiddenTitleBar)
     }
 }
 
