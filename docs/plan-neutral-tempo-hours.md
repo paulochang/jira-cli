@@ -86,7 +86,7 @@ Change them to the new behaviour; don't delete their intent.
   - Keep the skill generic (no personal paths). `drift_test.go` checks SKILL.md against the code, so run the tests after editing.
 - `README.md` line 57: the tool warns, and doesn't refuse, when a day goes over its required hours or falls on a non-working day. It still skips entries that are already logged and asks for `--force` before writing into a period that is no longer open. *(B)* It warns only about the required hours, and still asks for `--force` before touching a non-working day.
 - `CLAUDE.md`, "Tempo writes are dry runs unless `--apply`" bullet: replace "a cap at the day's required hours (a non-working day needs `--force`), at most one `fill` per day" with "at most one `fill` per day (an error on a non-working day or a full day); going over the required hours or booking a non-working day is a warning, never an error, because the CLI must not refuse what Tempo accepts". *(B)* Keep "(a non-working day needs `--force`)" and drop "or booking a non-working day".
-- Don't edit `docs/implementation-plan-tempo.md`, `docs/plan-cloud.md` or `docs/adr-server-2026-11-02.md`: they are historical.
+- Don't edit `docs/plan-cloud.md` or `docs/adr-server-2026-11-02.md`: they are historical.
 - **Don't** touch the codebase-memory ADR. The main session updates decision 14 after review.
 
 ## Verification

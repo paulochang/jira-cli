@@ -37,7 +37,7 @@ The per-file list is in CLAUDE.md (Architecture). `cmd/jira`: command wiring and
 Createmeta, `issue view --json` defaults, `project list --lead`, tests, `login` not persisting env, first review's fixes.
 
 ## Gaps closed on 2026-10-16
-Both 2026-10-16 reviews (`docs/code-review-2026-10-16*.md`) fixed; reads verified live on 9.17.4.
+Both 2026-10-16 code reviews fixed; reads verified live on 9.17.4.
 
 ## Distribution, keychain and check (2026-11-02)
 User decisions 2026-11-02.

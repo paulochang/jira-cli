@@ -150,7 +150,7 @@ Without a Tempo token, Jira commands work, and `tempo` commands fail with `no Te
 
 ### Docs
 
-The ADR gets these sections rewritten through `set_sections`, then checked with `outline`: Purpose, decisions 1, 2, 3, 6, 10 and 14, and a new "Cloud migration (2026-12-09)" section. CLAUDE.md (the whole Server description), `jira help`, `docs/plan-tempo.md` (marked as historical) and the memory note are updated too.
+The ADR gets these sections rewritten through `set_sections`, then checked with `outline`: Purpose, decisions 1, 2, 3, 6, 10 and 14, and a new "Cloud migration (2026-12-09)" section. CLAUDE.md (the whole Server description), `jira help` and the memory note are updated too.
 
 ## Phases (each a sonnet subagent; `go vet`, `gofmt -l .` and `go test ./...` must pass at the end of each)
 

@@ -116,7 +116,7 @@ Change existing tests to the new behaviour, keeping their intent, and add the ne
   - Tempo writes bullet: a missing account sends the worklog without the attribute.
   - "Output is token-lean by default" bullet: add one clause. Output that the default leaves out gets one stderr hint naming the flag that shows it (`issue list`, `tempo accounts`).
   - Keep each edit to one clause.
-- Don't touch the codebase-memory ADR or the historical docs (`docs/implementation-plan-tempo.md`, `docs/plan-cloud.md`, `docs/adr-server-2026-11-02.md`).
+- Don't touch the codebase-memory ADR or the historical docs (`docs/plan-cloud.md`, `docs/adr-server-2026-11-02.md`).
 
 ## Verification
 
