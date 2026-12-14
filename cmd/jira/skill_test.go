@@ -59,6 +59,24 @@ func TestSkillDescriptionLength(t *testing.T) {
 	}
 }
 
+// TestSkillDescriptionIsValidYAML keeps the description a double-quoted YAML
+// scalar: unquoted, a ": " or " #" in it breaks the frontmatter ("mapping
+// values are not allowed in this context"). Inside the quotes, `"` and `\`
+// would need escaping, so they are refused too.
+func TestSkillDescriptionIsValidYAML(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^description: (.*)$`).FindStringSubmatch(shippedSkillMain(t))
+	if m == nil {
+		t.Fatal("no description in the frontmatter")
+	}
+	v := m[1]
+	if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		t.Fatalf("description must be a double-quoted string, got %.40q…", v)
+	}
+	if inner := v[1 : len(v)-1]; strings.ContainsAny(inner, "\"\\") {
+		t.Errorf("description contains \" or \\, which would need YAML escaping")
+	}
+}
+
 // The skill ships to colleagues: nothing about this machine's setup.
 func TestSkillHasNoMachineSpecifics(t *testing.T) {
 	for path, text := range shippedSkillFiles(t) {

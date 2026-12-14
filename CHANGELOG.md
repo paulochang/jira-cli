@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2 (unreleased)
+
+- The skill's `description` is quoted in the frontmatter. Unquoted, its `Tempo Cloud: ` made the YAML invalid (`mapping values are not allowed in this context`).
+
 ## 0.5.1 (2026-12-14)
 
 - Jira Setup has its own app icon: a terminal window with a blue J (`macos/AppIcon.svg`, built into `macos/AppIcon.icns` by `scripts/make-icon.sh`).
