@@ -26,6 +26,18 @@
 #   - with NOTARY_PROFILE set (a `xcrun notarytool store-credentials` profile)
 #     the .pkg and .dmg are notarized and stapled; this needs a signed .pkg.
 #
+# Names and the site are settings, with neutral defaults (environment):
+#   - PKG_ID: the installer's package identifier and the app's bundle id prefix
+#     (default io.github.paulochang.jira-cli);
+#   - PLUGIN_MARKETPLACE: the Claude Code marketplace name (default
+#     jira-cli-marketplace); the plugin id is jira-cli@PLUGIN_MARKETPLACE and
+#     is stamped into the app's Info.plist as JiraPluginID;
+#   - PLUGIN_OWNER: marketplace owner and plugin author name (default jira-cli);
+#   - JIRA_SITE_URL: an https Jira Cloud site (default empty). Stamped into the
+#     app's Info.plist as JiraDefaultSiteURL (Jira Setup's prefilled site) and
+#     named in the plugin description and the installer README; empty keeps
+#     that text generic.
+#
 # Output goes to dist/.
 set -euo pipefail
 
@@ -43,8 +55,30 @@ if [[ -z "$VERSION" ]]; then
 		exit 2
 	fi
 fi
-PKG_ID="io.github.paulochang.jira-cli"
-PLUGIN_MARKETPLACE="jira-cli-marketplace" # also in macos/JiraSetup.swift
+PKG_ID="${PKG_ID:-io.github.paulochang.jira-cli}"
+PLUGIN_MARKETPLACE="${PLUGIN_MARKETPLACE:-jira-cli-marketplace}"
+PLUGIN_OWNER="${PLUGIN_OWNER:-jira-cli}"
+JIRA_SITE_URL="${JIRA_SITE_URL:-}"
+JIRA_SITE_URL="${JIRA_SITE_URL%/}"
+if [[ -n "$JIRA_SITE_URL" && ! "$JIRA_SITE_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+	echo "error: JIRA_SITE_URL must be an https URL without a path, e.g. https://your-site.atlassian.net, got '$JIRA_SITE_URL'" >&2
+	exit 2
+fi
+for v in PKG_ID PLUGIN_MARKETPLACE PLUGIN_OWNER; do
+	if [[ ! "${!v}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+		echo "error: $v may only hold letters, digits, dots, dashes and underscores, got '${!v}'" >&2
+		exit 2
+	fi
+done
+if [[ -n "$JIRA_SITE_URL" ]]; then
+	SITE_DESC="your Jira Cloud site ($JIRA_SITE_URL)"
+	SITE_HOST="${JIRA_SITE_URL#https://}"
+	LOGIN_URL="$JIRA_SITE_URL"
+else
+	SITE_DESC="your Jira Cloud site"
+	SITE_HOST="your Jira site"
+	LOGIN_URL="https://your-site.atlassian.net"
+fi
 DIST="dist"
 BUILD="$DIST/build"
 PKG="$DIST/jira-$VERSION.pkg"
@@ -148,6 +182,8 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIdentifier</key><string>$PKG_ID.setup</string>
 	<key>CFBundleName</key><string>Jira Setup</string>
+	<key>JiraDefaultSiteURL</key><string>$JIRA_SITE_URL</string>
+	<key>JiraPluginID</key><string>jira-cli@$PLUGIN_MARKETPLACE</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>$VERSION</string>
 	<key>CFBundleVersion</key><string>$VERSION</string>
@@ -167,12 +203,12 @@ mkdir -p "$MKT/.claude-plugin" "$PLUGIN/.claude-plugin" "$PLUGIN/skills/jira-cli
 cp -R skill/jira-cli/. "$PLUGIN/skills/jira-cli/" # SKILL.md plus references/
 find "$PLUGIN/skills/jira-cli" -name .DS_Store -delete
 stamp_skill_version "$PLUGIN/skills/jira-cli/SKILL.md"
-DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on Jira Cloud (example.atlassian.net)."
+DESC="Lets Claude use the jira command: Jira issues, JQL, transitions, boards, sprints and Tempo worklogs on $SITE_DESC."
 cat >"$MKT/.claude-plugin/marketplace.json" <<EOF
 {
   "name": "$PLUGIN_MARKETPLACE",
   "description": "The jira CLI's Claude Code plugin, installed by the jira macOS installer.",
-  "owner": { "name": "jira-cli" },
+  "owner": { "name": "$PLUGIN_OWNER" },
   "plugins": [
     { "name": "jira-cli", "source": "./plugins/jira-cli", "version": "$VERSION", "description": "$DESC" }
   ]
@@ -183,7 +219,7 @@ cat >"$PLUGIN/.claude-plugin/plugin.json" <<EOF
   "name": "jira-cli",
   "version": "$VERSION",
   "description": "$DESC",
-  "author": { "name": "jira-cli" }
+  "author": { "name": "$PLUGIN_OWNER" }
 }
 EOF
 if command -v claude >/dev/null; then
@@ -236,7 +272,7 @@ pkgbuild --root "$BUILD/root" --install-location / \
 echo "==> building $DMG"
 cp "$PKG" "$BUILD/dmg/Install jira $VERSION.pkg"
 cat >"$BUILD/dmg/README.txt" <<EOF
-jira $VERSION - command-line client for Jira Cloud and Tempo Cloud (example.atlassian.net)
+jira $VERSION - command-line client for Jira Cloud and Tempo Cloud ($SITE_DESC)
 
 Install
   Double-click "Install jira $VERSION.pkg". It installs /usr/local/bin/jira
@@ -253,15 +289,15 @@ Set up
      token is recommended; scoped tokens also work, but need the Jira
      Software read scopes for boards and sprints).
      For Tempo, create a Tempo API token: Tempo > Settings > API Integration
-     on example.atlassian.net.
+     on $SITE_HOST.
   2. In Jira Setup (in Applications; it opens after installing), enter your
-     Atlassian email, the Jira API token and the Tempo API token, and click
+     Jira site URL, your Atlassian email, the Jira API token and the Tempo API token, and click
      "Save & Verify". It checks each token, saves it in your Keychain and
      shows the connection route, boards/sprints and Tempo status and what you
      can do. "Verify" (empty token fields) checks the saved login again.
 
      In Terminal instead:
-       jira login --url https://example.atlassian.net --email you@example.com   (paste the Jira token)
+       jira login --url $LOGIN_URL --email you@example.com   (paste the Jira token)
        jira login --tempo-token-stdin   (paste the Tempo token, then Ctrl-D)
        jira check
   3. jira help lists all commands.

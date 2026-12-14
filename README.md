@@ -118,8 +118,9 @@ None of the Jira or Tempo write commands has been run against the live site yet.
 
 You need the installer, `jira-VERSION.dmg`, from whoever maintains the tool. Open it and run the `.pkg` inside. It installs three things: the `jira` command, an app called Jira Setup in Applications, and the Claude Code plugin files.
 
-Jira Setup needs macOS 15 or later. Open it from Applications. It asks for three things.
+Jira Setup needs macOS 15 or later. Open it from Applications. It asks for four things.
 
+- The URL of your Jira Cloud site, starting with `https://` (for example `https://your-site.atlassian.net`). It is filled in when a login is already saved or the installer came with a default site.
 - Your Atlassian email.
 - A Jira API token. An API token is a long password made for programs. You create it on Atlassian's account page, and the app links to it.
 - Optionally, a Tempo API token, which you need for the `tempo` commands. You create it in Tempo's settings under API Integration.
@@ -143,9 +144,9 @@ Install `jira` only from the `.pkg` (see above), not with `go install`: a copy i
 
 The tests never contact a real Jira. They use local fake servers, and any new test should do the same.
 
-To run against the real site, set the environment variables `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` (and `TEMPO_TOKEN` for Tempo), for example `export JIRA_URL=https://example.atlassian.net`, or run `jira login` once. The tool never reads a `.env` file itself.
+To run against the real site, set the environment variables `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` (and `TEMPO_TOKEN` for Tempo), for example `export JIRA_URL=https://your-site.atlassian.net`, or run `jira login` once. The tool never reads a `.env` file itself.
 
-Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh` (it reads the version from the `VERSION` file) produces the `.pkg` and `.dmg` in `dist/`. Claude Code picks up a changed skill only when the version number is higher, so raise `VERSION` (and add an entry to `CHANGELOG.md`) whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes. After the release PR is merged, `scripts/release.sh` checks them, tags the release and builds the installer.
+Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh` (it reads the version from the `VERSION` file) produces the `.pkg` and `.dmg` in `dist/`. Site, IDs and names are environment settings with neutral defaults: `JIRA_SITE_URL` (an https site, default empty; Jira Setup's prefilled site and the installer text), `PKG_ID` (default `io.github.paulochang.jira-cli`), `PLUGIN_MARKETPLACE` (default `jira-cli-marketplace`; the plugin id is `jira-cli@` plus it) and `PLUGIN_OWNER` (default `jira-cli`; owner and author in the plugin manifests). The script stamps them into the app's Info.plist (`JiraDefaultSiteURL`, `JiraPluginID`). Claude Code picks up a changed skill only when the version number is higher, so raise `VERSION` (and add an entry to `CHANGELOG.md`) whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes. After the release PR is merged, `scripts/release.sh` checks them, tags the release and builds the installer.
 
 ## How the code is laid out
 

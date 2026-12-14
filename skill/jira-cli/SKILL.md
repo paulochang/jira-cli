@@ -11,7 +11,7 @@ This file covers the common operations and the rules. The files under `reference
 
 The credentials are already saved (by Jira Setup or `jira login`), so run `jira ...` directly. `jira me` is the cheapest check that they work. Storage, environment overrides, scoped tokens and what `jira check` prints: `references/cloud-specifics.md`.
 
-When a command fails with `no Jira URL configured`, `no credentials configured`, `no Tempo token configured` or a 401, the saved login is missing, expired or revoked. Don't work around it and don't run `jira login` yourself: it prompts for a token, and saving credentials is the user's call. Tell the user to open Jira Setup (in Applications) and enter the Atlassian email, a Jira API token and a Tempo API token, or to run `jira login --url https://example.atlassian.net --email <email>` (and `jira login --tempo-token-stdin`) in Terminal. Never ask for a token in the conversation. Afterwards `jira check` (read-only) shows what works.
+When a command fails with `no Jira URL configured`, `no credentials configured`, `no Tempo token configured` or a 401, the saved login is missing, expired or revoked. Don't work around it and don't run `jira login` yourself: it prompts for a token, and saving credentials is the user's call. Tell the user to open Jira Setup (in Applications) and enter the Jira site URL, the Atlassian email, a Jira API token and a Tempo API token, or to run `jira login --url https://<your-site>.atlassian.net --email <email>` (and `jira login --tempo-token-stdin`) in Terminal. Never ask for a token in the conversation. Afterwards `jira check` (read-only) shows what works.
 
 ## Common reads (safe to run freely)
 

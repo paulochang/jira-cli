@@ -6,11 +6,23 @@ import SwiftUI
 let jira = "/usr/local/bin/jira"
 /// The plugin's directory marketplace, installed by the .pkg (scripts/package-macos.sh).
 let pluginMarketplaceDir = "/usr/local/share/jira-cli/claude-plugin"
-let pluginID = "jira-cli@jira-cli-marketplace" // marketplace name: PLUGIN_MARKETPLACE in the script
-let server = "https://example.atlassian.net"
+/// Build settings stamped into Info.plist by scripts/package-macos.sh (PLUGIN_MARKETPLACE, JIRA_SITE_URL).
+/// The fallbacks serve a bare `swiftc` build, which has no Info.plist.
+func plistString(_ key: String) -> String {
+    (Bundle.main.object(forInfoDictionaryKey: key) as? String)?
+        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+}
+let pluginID: String = { let v = plistString("JiraPluginID"); return v.isEmpty ? "jira-cli@jira-cli-marketplace" : v }()
+let defaultSiteURL = plistString("JiraDefaultSiteURL")
 let tokensPage = URL(string: "https://id.atlassian.com/manage-profile/security/api-tokens")!
-// Tempo -> Settings -> API Integration on the site (link not verified).
-let tempoTokensPage = URL(string: server + "/plugins/servlet/ac/io.tempo.jira/tempo-app#!/configuration/api-integration")!
+
+/// The site URL as typed, without blanks or a trailing slash; nil unless it is an https URL with a host.
+func normalizedSite(_ raw: String) -> String? {
+    var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    while s.hasSuffix("/") { s.removeLast() }
+    guard let u = URL(string: s), u.scheme?.lowercased() == "https", let h = u.host(), !h.isEmpty else { return nil }
+    return s
+}
 
 @main struct JiraSetup: App {
     @NSApplicationDelegateAdaptor(QuitOnClose.self) var delegate
@@ -39,6 +51,7 @@ struct Check: Decodable {
 }
 
 struct Setup: View {
+    @State private var siteURL = defaultSiteURL
     @State private var email = ""
     @State private var token = ""
     @State private var tempoToken = ""
@@ -56,12 +69,14 @@ struct Setup: View {
                         .background(.blue.gradient, in: .rect(cornerRadius: 12))
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Jira Setup").font(.title2.bold())
-                        Text("Connects the jira command to \(URL(string: server)!.host()!)")
+                        Text("Connects the jira command to your Jira Cloud site")
                             .foregroundStyle(.secondary)
                     }
                 }.padding(.vertical, 4)
             }
             Section {
+                TextField("Jira site URL", text: $siteURL, prompt: Text("https://your-site.atlassian.net"))
+                    .textContentType(.URL).autocorrectionDisabled().onSubmit(verify)
                 TextField("Atlassian email", text: $email, prompt: Text("you@example.com"))
                     .textContentType(.emailAddress).onSubmit(verify)
                 SecureField("Jira API token", text: $token, prompt: Text("Paste your token"))
@@ -75,7 +90,11 @@ struct Setup: View {
                 SecureField("Tempo API token", text: $tempoToken, prompt: Text("Paste your Tempo token"))
                     .onSubmit(verify)
                 HStack {
-                    Link("Open Tempo API Integration", destination: tempoTokensPage).font(.callout)
+                    if let site = normalizedSite(siteURL),
+                       let tempoPage = URL(string: site + "/plugins/servlet/ac/io.tempo.jira/tempo-app#!/configuration/api-integration") {
+                        // Tempo -> Settings -> API Integration on the site (link not verified).
+                        Link("Open Tempo API Integration", destination: tempoPage).font(.callout)
+                    }
                     Spacer()
                     if busy { ProgressView().controlSize(.small) }
                     Button(token.isEmpty && tempoToken.isEmpty ? "Verify" : "Save & Verify", action: verify)
@@ -104,7 +123,12 @@ struct Setup: View {
         }
         .formStyle(.grouped)
         .animation(.default, value: check?.user)
-        .task { if let c = try? await runCheck([]) { check = c } } // show the saved token's status, if any
+        .task { // show the saved token's status, if any, and the saved site
+            if let c = try? await runCheck([]) {
+                check = c
+                if !c.server.isEmpty { siteURL = c.server }
+            }
+        }
     }
 
     let tempo = "Tempo: "
@@ -141,6 +165,9 @@ struct Setup: View {
                 var saved: [String] = []
                 // Check a new token before saving it, so a typo never replaces a working one.
                 if !t.isEmpty {
+                    guard let server = normalizedSite(siteURL) else {
+                        throw Failure("Enter the Jira site URL, starting with https:// (for example https://your-site.atlassian.net).")
+                    }
                     if e.isEmpty { throw Failure("Enter your Atlassian email with the Jira API token.") }
                     check = try await runCheck(["--url", server, "--email", e, "--token-stdin"], t)
                     let r = await run(jira, ["login", "--url", server, "--email", e, "--token-stdin"], t)

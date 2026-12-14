@@ -3,6 +3,7 @@
 ## 0.5.1 (2026-12-14)
 
 - Jira Setup has its own app icon: a terminal window with a blue J (`macos/AppIcon.svg`, built into `macos/AppIcon.icns` by `scripts/make-icon.sh`).
+- Jira Setup asks for the Jira site URL (https), prefilled from the saved login or from the build's default site. The package's site, IDs and names are build settings of `scripts/package-macos.sh` (`JIRA_SITE_URL`, `PKG_ID`, `PLUGIN_MARKETPLACE`, `PLUGIN_OWNER`), with neutral defaults. The plugin's marketplace was renamed to jira-cli-marketplace: remove the old jira-cli plugin once with `claude plugin uninstall` and its marketplace with `claude plugin marketplace remove`, then install it from Jira Setup.
 
 ## 0.5.0 (2026-12-13)
 
