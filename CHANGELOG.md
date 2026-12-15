@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.3 (unreleased)
+## 0.5.3 (2026-12-15)
 
 - Jira Setup replaces the plugin of an installer from 0.5.0 or older by itself. That installer registered the same plugin directory under the old marketplace name, so `claude plugin marketplace add` kept the old name and installing the plugin failed with `not found in marketplace`. Jira Setup now finds a marketplace registered for its directory under another name, says it will replace it, and on Update removes it (which also uninstalls its plugin) before installing. The manual `claude plugin uninstall` and `claude plugin marketplace remove` from 0.5.1 are no longer needed.
 
