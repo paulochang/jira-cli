@@ -133,7 +133,7 @@ Never paste a token into a chat. Jira Setup is the place for it.
 
 `jira version` prints the version you have. To update, download the newer `.dmg` from the [Releases page](https://github.com/paulochang/jira-cli/releases) and run its `.pkg`; your saved login stays. Then click Update in Jira Setup's Claude Code section (it shows only when the installed plugin differs from the one in this installer) and start a new Claude Code session, since Claude Code keeps its own copy of the skill and loads the new one only after that.
 
-Coming from 0.5.0 or older (installers shared before the GitHub releases): the plugin's marketplace was renamed in 0.5.1. Remove the old `jira-cli` plugin once with `claude plugin uninstall` and its marketplace with `claude plugin marketplace remove`, then install the plugin again from Jira Setup (see the 0.5.1 entry in `CHANGELOG.md`).
+Coming from 0.5.0 or older (installers shared before the GitHub releases): the plugin's marketplace was renamed in 0.5.1. Jira Setup 0.5.3 and later notices the old one, says it will replace it, and removes it (with its plugin) when you click Update. If that fails, remove it yourself: `claude plugin marketplace list` shows the old name next to `/usr/local/share/jira-cli/claude-plugin`, and `claude plugin marketplace remove OLD-NAME` removes it and its plugin; then click Install in Jira Setup.
 
 ### For developers
 
