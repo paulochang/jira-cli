@@ -222,7 +222,7 @@ func runCheck(_ args: [String], _ input: String = "") async throws -> Check {
 /// Plugins are user settings in ~/.claude, shared by the claude CLI and the Code tab
 /// of the Claude desktop app, so one install serves both.
 struct ClaudePlugin: View {
-    enum Status { case looking, noClaude, noPayload, ready(claude: String, installed: String?) }
+    enum Status { case looking, noClaude, noPayload, ready(claude: String, installed: String?, stale: [String]) }
     @State private var state = Status.looking
     @State private var message: (ok: Bool, text: String)?
     @State private var busy = false
@@ -238,8 +238,10 @@ struct ClaudePlugin: View {
                 }
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
-                if case let .ready(claude, installed) = state, installed != bundled {
-                    Button(installed == nil ? "Install" : "Update") { install(claude, update: installed != nil) }
+                if case let .ready(claude, installed, stale) = state, installed != bundled || !stale.isEmpty {
+                    Button(installed == nil && stale.isEmpty ? "Install" : "Update") {
+                        install(claude, update: installed != nil, stale: stale)
+                    }
                         .disabled(busy)
                 }
             }
@@ -264,8 +266,10 @@ struct ClaudePlugin: View {
         case .looking: "Looking for Claude Code…"
         case .noClaude: "Claude Code not found. Install it (or the Claude desktop app), then reopen Jira Setup."
         case .noPayload: "Not part of this installation: \(pluginMarketplaceDir) is missing."
-        case let .ready(_, installed?) where installed == bundled: "Installed (\(installed)). Teaches Claude the jira commands."
-        case let .ready(_, installed?): "Version \(installed) installed, \(bundled ?? "?") available."
+        case let .ready(_, _, stale) where !stale.isEmpty:
+            "Replaces the jira-cli plugin of an older installer (marketplace \(stale.joined(separator: ", "))) with \(bundled ?? "?")."
+        case let .ready(_, installed?, _) where installed == bundled: "Installed (\(installed)). Teaches Claude the jira commands."
+        case let .ready(_, installed?, _): "Version \(installed) installed, \(bundled ?? "?") available."
         case .ready: "Teaches Claude the jira commands, in the terminal and in the Claude app's Code tab."
         }
     }
@@ -276,17 +280,36 @@ struct ClaudePlugin: View {
         let r = await run(claude, ["plugin", "list", "--json"], env: claudeEnv(claude))
         struct Installed: Decodable { let id: String; let version: String? }
         let list = (try? JSONDecoder().decode([Installed].self, from: Data(r.out.utf8))) ?? []
-        state = .ready(claude: claude, installed: list.first { $0.id == pluginID }.map { $0.version ?? "?" })
+        state = .ready(claude: claude, installed: list.first { $0.id == pluginID }.map { $0.version ?? "?" },
+                       stale: await staleMarketplaces(claude))
     }
 
-    func install(_ claude: String, update: Bool) {
+    /// Marketplaces registered for this .pkg's directory under another name. An installer before
+    /// 0.5.1 used another marketplace name for the same directory; `marketplace add` then reports
+    /// the old name as ok and installing pluginID fails with not_found.
+    func staleMarketplaces(_ claude: String) async -> [String] {
+        let r = await run(claude, ["plugin", "marketplace", "list", "--json"], env: claudeEnv(claude))
+        struct Marketplace: Decodable { let name: String; let path: String?; let installLocation: String? }
+        let list = (try? JSONDecoder().decode([Marketplace].self, from: Data(r.out.utf8))) ?? []
+        let current = pluginID.split(separator: "@", maxSplits: 1).last.map(String.init) ?? ""
+        let dir = URL(fileURLWithPath: pluginMarketplaceDir).standardizedFileURL.path
+        return list.filter { m in
+            m.name != current && [m.path, m.installLocation].contains { p in
+                p.map { URL(fileURLWithPath: $0).standardizedFileURL.path == dir } ?? false
+            }
+        }.map(\.name)
+    }
+
+    func install(_ claude: String, update: Bool, stale: [String]) {
         busy = true
         Task {
             defer { busy = false }
             do {
+                // Removing a stale marketplace also uninstalls the plugin installed from it.
+                for name in stale { try await step(claude, ["plugin", "marketplace", "remove", name, "--json"]) }
                 // Both are idempotent: add reports a known marketplace as ok, update an up-to-date plugin.
                 try await step(claude, ["plugin", "marketplace", "add", pluginMarketplaceDir, "--json"])
-                try await step(claude, ["plugin", update ? "update" : "install", pluginID, "--scope", "user", "--json"])
+                try await step(claude, ["plugin", update && stale.isEmpty ? "update" : "install", pluginID, "--scope", "user", "--json"])
                 message = (true, "Done. Start a new Claude Code session (in the terminal or the Claude app) to load it.")
             } catch {
                 message = (false, "\(error)")

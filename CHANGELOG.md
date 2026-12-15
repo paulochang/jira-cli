@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 (2026-12-15)
+
+- Jira Setup replaces the plugin of an installer from 0.5.0 or older by itself. That installer registered the same plugin directory under the old marketplace name, so `claude plugin marketplace add` kept the old name and installing the plugin failed with `not found in marketplace`. Jira Setup now finds a marketplace registered for its directory under another name, says it will replace it, and on Update removes it (which also uninstalls its plugin) before installing. The manual `claude plugin uninstall` and `claude plugin marketplace remove` from 0.5.1 are no longer needed.
+
 ## 0.5.2 (2026-12-14)
 
 - Installing over a Jira Setup with the old bundle id (`biz.netcentric.jira-cli.setup`) no longer leaves the old app in place: macOS Installer put the new one in `/Applications/Jira Setup.localized/`, and the old app, which looks for the old plugin marketplace, was the one that opened. The installer now moves the new app into place and removes those folders.
