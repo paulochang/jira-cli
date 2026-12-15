@@ -116,7 +116,7 @@ None of the Jira or Tempo write commands has been run against the live site yet.
 
 ### For colleagues (macOS)
 
-You need the installer, `jira-VERSION.dmg`, from whoever maintains the tool. Open it and run the `.pkg` inside. It installs three things: the `jira` command, an app called Jira Setup in Applications, and the Claude Code plugin files.
+Download the installer, `jira-VERSION.dmg`, from the latest release on the [GitHub Releases page](https://github.com/paulochang/jira-cli/releases/latest). Each release lists what changed, the same text as its section in `CHANGELOG.md`. The `.dmg` is signed and notarized by Apple, so macOS opens it without a warning. Open it and run the `.pkg` inside. It installs three things: the `jira` command, an app called Jira Setup in Applications, and the Claude Code plugin files. Jira Setup opens by itself when the installer finishes.
 
 Jira Setup needs macOS 15 or later. Open it from Applications. It asks for four things.
 
@@ -128,6 +128,12 @@ Jira Setup needs macOS 15 or later. Open it from Applications. It asks for four 
 Jira Setup checks the tokens before it saves them and keeps them in your macOS keychain (macOS's built-in password store). It also has a Claude Code section where you can install or update the `jira-cli` plugin. Start a new Claude Code session afterwards. Then open Terminal (Applications > Utilities > Terminal) and try `jira me`, or `jira check` to see what your login can do (it only reads; it exits 1 when something you configured fails). It also says where each credential comes from (environment, keychain or config file), and a 401 or 403 error ends with the same note, which helps when an environment variable hides your saved login.
 
 Never paste a token into a chat. Jira Setup is the place for it.
+
+### Updating
+
+`jira version` prints the version you have. To update, download the newer `.dmg` from the [Releases page](https://github.com/paulochang/jira-cli/releases) and run its `.pkg`; your saved login stays. Then click Update in Jira Setup's Claude Code section (it shows only when the installed plugin differs from the one in this installer) and start a new Claude Code session, since Claude Code keeps its own copy of the skill and loads the new one only after that.
+
+Coming from 0.5.0 or older (installers shared before the GitHub releases): the plugin's marketplace was renamed in 0.5.1. Remove the old `jira-cli` plugin once with `claude plugin uninstall` and its marketplace with `claude plugin marketplace remove`, then install the plugin again from Jira Setup (see the 0.5.1 entry in `CHANGELOG.md`).
 
 ### For developers
 
@@ -146,7 +152,7 @@ The tests never contact a real Jira. They use local fake servers, and any new te
 
 To run against the real site, set the environment variables `JIRA_URL`, `JIRA_EMAIL` and `JIRA_TOKEN` (and `TEMPO_TOKEN` for Tempo), for example `export JIRA_URL=https://your-site.atlassian.net`, or run `jira login` once. The tool never reads a `.env` file itself.
 
-Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh` (it reads the version from the `VERSION` file) produces the `.pkg` and `.dmg` in `dist/`. Site, IDs and names are environment settings with neutral defaults: `JIRA_SITE_URL` (an https site, default empty; Jira Setup's prefilled site and the installer text), `PKG_ID` (default `io.github.paulochang.jira-cli`), `PLUGIN_MARKETPLACE` (default `jira-cli-marketplace`; the plugin id is `jira-cli@` plus it) and `PLUGIN_OWNER` (default `jira-cli`; owner and author in the plugin manifests). The script stamps them into the app's Info.plist (`JiraDefaultSiteURL`, `JiraPluginID`). Claude Code picks up a changed skill only when the version number is higher, so raise `VERSION` (and add an entry to `CHANGELOG.md`) whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes. After the release PR is merged, `scripts/release.sh` checks them, tags the release and builds the installer.
+Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh` (it reads the version from the `VERSION` file) produces the `.pkg` and `.dmg` in `dist/`. Site, IDs and names are environment settings with neutral defaults: `JIRA_SITE_URL` (an https site, default empty; Jira Setup's prefilled site and the installer text), `PKG_ID` (default `io.github.paulochang.jira-cli`), `PLUGIN_MARKETPLACE` (default `jira-cli-marketplace`; the plugin id is `jira-cli@` plus it) and `PLUGIN_OWNER` (default `jira-cli`; owner and author in the plugin manifests). The script stamps them into the app's Info.plist (`JiraDefaultSiteURL`, `JiraPluginID`). Claude Code picks up a changed skill only when the version number is higher, so raise `VERSION` (and add an entry to `CHANGELOG.md`) whenever a file under `skill/jira-cli/` (`SKILL.md` or `references/`) changes. The release PR sets the date in the `CHANGELOG.md` heading (`## X.Y.Z (YYYY-MM-DD)`). After it is merged, run `scripts/release.sh --dry-run` and then `scripts/release.sh` on `main` (with `TEAM_ID` and `NOTARY_PROFILE` to sign and notarize): it checks `VERSION`, `CHANGELOG.md` and the tags, tags `vX.Y.Z` and builds the installer, but never pushes or publishes. Push the tag (`git push origin vX.Y.Z`) and publish a GitHub release with only the new `dist/jira-X.Y.Z.dmg`, with the `CHANGELOG.md` section as its notes; the script prints the `gh release create` command for that.
 
 ## How the code is laid out
 
@@ -154,9 +160,9 @@ Building the installer needs Xcode's `swiftc`. Running `scripts/package-macos.sh
 - `internal/client` is the only code that makes HTTP requests. It keeps the Jira and Tempo credentials apart so neither token can reach the other service.
 - `internal/apispec` holds the embedded index of Atlassian's OpenAPI specs behind `api search` and `api describe`.
 - `internal/config` loads settings from the config file and environment variables, and stores tokens in the macOS keychain.
-- `macos` has the Jira Setup app, a single SwiftUI file.
+- `macos` has the Jira Setup app (a single SwiftUI file), its icon (`AppIcon.svg`, built into `AppIcon.icns`) and the installer's `postinstall` script.
 - `skill/jira-cli` is the source of the Claude skill: `SKILL.md` plus `references/` with the detail it loads on demand.
-- `scripts` has the packaging script (`package-macos.sh`), the release script (`release.sh`) and the API index refresh (`update-apispec.sh`).
+- `scripts` has the packaging script (`package-macos.sh`), the release script (`release.sh`), the icon build (`make-icon.sh`), the API index refresh (`update-apispec.sh`) and the tests of the release and postinstall scripts.
 - `testdata/cloud` holds sanitised Jira and Tempo responses used by the tests.
 
 `CLAUDE.md` describes the design and the conventions in detail, and `docs/` has the plans, the probe notes and archived design records (marked Historical).
